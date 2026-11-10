@@ -155,10 +155,10 @@ SHOP_LABELS = {
 }
 
 LABELS = {
-    "en": {"assumptions": "Assumptions:", "unverified": "⚠️ Unverified:", "sources": "Sources:", "fetched": "fetched",
+    "en": {"assumptions": "Assumptions:", "unverified": "⚠️ Unverified:", "sources": "Sources:", "links": "Search results:", "fetched": "fetched",
            "mark": "(unverified)", "reason": "reason", "per_page": "per page fetched on {date}",
            "exhausted": "⚠️ Verification limit reached ({why}); some content is unverified."},
-    "zh": {"assumptions": "假設：", "unverified": "⚠️ 未驗證：", "sources": "來源：", "fetched": "擷取於",
+    "zh": {"assumptions": "假設：", "unverified": "⚠️ 未驗證：", "sources": "來源：", "links": "搜尋結果：", "fetched": "擷取於",
            "mark": "（未驗證）", "reason": "原因", "per_page": "依 {date} 擷取的頁面",
            "exhausted": "⚠️ 已達查證上限（{why}），部分內容未經查證。"},
 }
@@ -335,6 +335,7 @@ def build_grounded_graph(
     cite_chars = int(g_cfg.get("cite_chars", 4000))
     snippet_models = set(g_cfg.get("snippet_models") or [])
     snippet_pages = int(g_cfg.get("snippet_pages", 6))
+    search_links = int(g_cfg.get("search_links", 0))
     concise = concise_rule(policy)
     cite = bool(g_cfg.get("citations", True))  # false: sources are background only, no [n] or sources list
     answer_tokens = int((policy.get("answer_style") or {}).get("max_tokens", 400)) if concise else 1500
@@ -449,7 +450,7 @@ def build_grounded_graph(
             "budget": new_budget(), "turn_started_ms": t, "clock_ms": t, "answer": None, "answer_body": "",
             "compose_round": 0, "check_failures": [], "shopping": False, "intent_answered": False,
             "answer_task_type": None, "memories": [], "kb_hits": None, "kb_query": None, "memories_query": None,
-            "lookup_query": None,
+            "lookup_query": None, "web_links": [],
         }
 
     def lookup_text(s: GroundedState) -> str:
@@ -1342,10 +1343,16 @@ def build_grounded_graph(
                             "fetched_at": datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y-%m-%d"),
                             "published_at": res.get("published_at"), "text_sha256": res.get("text_sha256", ""),
                             "excerpt": (res.get("excerpt") or "")[:cite_chars], "for_claims": [], "verified": False}
-        return {"budget": budget, "sources": sources, "searched": searched, "memories": mems}
+        links = [{"title": h.get("title") or auth.domain_of(h["url"]), "url": h["url"]}
+                 for *_, h, _, _ in ranked[:search_links]]
+        return {"budget": budget, "sources": sources, "searched": searched, "memories": mems, "web_links": links}
 
     def cite_nums(s: GroundedState) -> dict[str, int]:
         return {sid: i for i, sid in enumerate(sorted(s.get("sources") or {}, key=lambda k: int(k[1:])), 1)}
+
+    def short(title: str) -> str:
+        title = title.strip()
+        return title if len(title) <= 80 else title[:79] + "…"
 
     def cite_tail(s: GroundedState, cited: dict[int, str]) -> str:
         L = lbl(s)
@@ -1355,8 +1362,7 @@ def build_grounded_graph(
         lines = []
         for n, sid in cited.items():
             so = s["sources"][sid]
-            title = (so.get("title") or so["domain"]).strip()
-            title = title if len(title) <= 80 else title[:79] + "…"
+            title = short(so.get("title") or so["domain"])
             if so.get("tier") == KB_TIER:  # owner's document: path#heading, no URL
                 date = f" ({so['published_at']})" if so.get("published_at") else ""
                 lines.append(f"[{n}] 📄 {title} — {so['kb_path']}{date}")
@@ -1365,6 +1371,11 @@ def build_grounded_graph(
             lines.append(f"[{n}] {title} — {so['final_url']} ({date})")
         if lines:
             parts.append(L["sources"] + "\n" + "\n".join(lines))
+        shown = {s["sources"][sid][k] for sid in cited.values() for k in ("url", "final_url") if k in s["sources"][sid]}
+        links = [ln for ln in s.get("web_links") or [] if ln["url"] not in shown]
+        if links:
+            parts.append(L["links"] + "\n" + "\n".join(
+                f"• {short(ln['title'])} — {ln['url']}" for ln in links))
         return "\n\n".join(parts)
 
     def cite_answer(s: GroundedState, body: str, budget: dict) -> dict[str, Any]:

@@ -1159,6 +1159,9 @@ The owner found per-claim verification too heavy: 17–30 s per turn and long "U
     the excerpt. Bench of 6 web questions: cloud_fast was as good with snippets as with 2 full pages (about
     4–5k fewer input tokens per turn, time about the same); local Qwen got 2 of 6 details wrong from snippets, so
     local still reads `cite_pages` full pages. Revisit for a future research mode.
+  - **Search results list (owner 2026-11-10):** when the web was searched, the top `grounding.search_links` (5)
+    ranked hits (official first, rejected domains dropped) are listed under the answer as 「搜尋結果：」 /
+    "Search results:" (`• title — URL`), minus links already in the sources list. Nothing found → no list. 0 = off.
   - **Taiwan first (owner decision 2026-11-03):** the planner and `BASE_SYSTEM` assume Taiwan for place-dependent
     questions and write Chinese queries in Traditional Chinese. Brave gets `country=TW` (`grounding.search_country`) and,
     for Chinese queries, `search_lang=zh-hant` (`search_lang_cjk`); both search tools. Hits are fetched in the order

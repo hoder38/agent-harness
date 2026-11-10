@@ -466,7 +466,8 @@ def test_numbers_in_maps_month_names_next_to_digits():
 # ---------------------------------------------------------------- cite_only mode
 @pytest.fixture
 def cite(make, policy):
-    pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "cite_pages": 2, "citations": True}}
+    pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "cite_pages": 2, "citations": True,
+                                   "search_links": 0}}
     return lambda script, web=None, **kw: make(script, web, pol=pol, **kw)
 
 
@@ -554,6 +555,21 @@ async def test_snippet_models_answer_from_search_snippets_and_local_still_reads_
             assert web.fetches == urls[:2] and "PAGE https://openai.com/a" in prompt
 
 
+async def test_top_search_hits_are_listed_under_the_answer(make, policy):
+    pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "always_search": True,
+                                   "citations": False, "search_links": 2},
+           "tool_limits": {"web_search": 3, "fetch_page": 4}}
+    urls = ["https://openai.com/a", "https://openai.com/b", "https://openai.com/c"]
+    g, _, _ = make({"plan_search": {"queries": [{"query": "openai price"}]}, "compose": "x"},
+                   Web(hits={"openai": urls}, pages={u: "P" for u in urls}), pol=pol)
+    out, _ = await run(g, inp("OpenAI API 多少錢", needs_web=0.9))
+    assert out["answer"]["text"].endswith("x\n\n搜尋結果：\n• T https://openai.com/a — https://openai.com/a\n"
+                                          "• T https://openai.com/b — https://openai.com/b")
+    g, _, _ = make({"plan_search": {"queries": [{"query": "openai price"}]}, "compose": "x"}, pol=pol)
+    out, _ = await run(g, inp("OpenAI API 多少錢", needs_web=0.9))  # nothing found: no list
+    assert "搜尋結果" not in out["answer"]["text"]
+
+
 async def test_site_is_kept_only_for_listed_domains_and_empty_narrow_queries_retry_plain(make, policy):
     pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "always_search": True},
            "tool_limits": {"web_search": 3, "fetch_page": 4}}
@@ -639,7 +655,8 @@ async def test_cite_only_renumbers_cited_sources_in_order_of_use(cite):
 
 
 async def test_citations_off_uses_sources_as_background_without_numbers_or_source_list(make, policy):
-    pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "cite_pages": 2, "citations": False}}
+    pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "cite_pages": 2, "citations": False,
+                                   "search_links": 0}}
     web = Web(hits={"pricing": ["https://openai.com/api/pricing"]}, pages={"https://openai.com/api/pricing": "x"})
     g, llm, _ = make({"plan_search": PLAN, "compose": "Input costs $2 [1]. See https://evil.example/p"}, web, pol=pol)
     out, _ = await run(g, inp("OpenAI pricing?"))

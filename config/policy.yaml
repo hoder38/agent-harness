@@ -100,6 +100,9 @@ grounding:
   # Owner: cloud chat on snippets; revisit when a research mode exists.
   snippet_models: [cloud_fast, cloud_strong]
   snippet_pages: 6
+  # cite_only: list this many top-ranked search hits (title — URL) under the answer as 「搜尋結果：」, minus links
+  # already in the sources list. 0 = off. Owner 2026-11-10.
+  search_links: 5
   per_turn: { max_usd: 0.05, max_active_s: 90 }
   reserve_for_compose: { usd_fraction: 0.2, seconds: 15 }
   brave_usd_per_query: 0.0          # VERIFY plan price
