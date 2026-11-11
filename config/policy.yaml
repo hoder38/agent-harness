@@ -201,6 +201,7 @@ history:
   summary_max_chars: 3000
   pin_min_chars: 1500      # an older owner message this long (paste / attachment) stays verbatim; latest one only
   pin_max_chars: 4000
+  opener_max_chars: 500    # the thread's first owner message (the task, e.g. "answer this quiz") stays verbatim when folded/trimmed
   model: local             # PRIVATE threads always use local
 
 queues:

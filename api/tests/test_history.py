@@ -43,6 +43,20 @@ def test_pinned_paste_is_shown_only_while_no_newer_long_paste_is_verbatim(monkey
     assert "OLD PASTE" not in history.inject(msgs, s, 20)[0].content
 
 
+def test_short_opening_message_stays_verbatim_when_folded_or_trimmed(monkeypatch):
+    monkeypatch.setattr(history, "cfg", lambda: {**C, "opener_max_chars": 20})
+    msgs = [HumanMessage("請寫出答案"), AIMessage("好"), *convo(4)]
+    folded = history.inject(msgs, summ(3, msgs), 20)
+    assert folded[0].content.index("請寫出答案") < folded[0].content.index("S")
+    assert [m.content for m in folded[2:]] == ["q2", "a2", "q3", "a3"]
+    trimmed = history.inject(msgs, None, 2)                   # no summary, cut by max_turns
+    assert "請寫出答案" in trimmed[0].content and "Summary" not in trimmed[0].content
+    assert [m.content for m in trimmed[2:]] == ["q2", "a2", "q3", "a3"]
+    assert history.inject(msgs, None, 20) == msgs             # still in view: not repeated
+    msgs[0] = HumanMessage("x" * 21)                          # too long: left to the summary
+    assert "x" * 21 not in history.inject(msgs, summ(3, msgs), 20)[0].content
+
+
 def test_plan_triggers_on_turn_count_tokens_and_topic_change():
     assert history.plan(convo(4), None, topic_changed=False, c=C) is None
     assert history.plan(convo(5), None, topic_changed=False, c=C) == 2          # 5 - 0 - 2 >= 3

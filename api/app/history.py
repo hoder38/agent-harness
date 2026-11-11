@@ -83,26 +83,50 @@ def boundary_index(messages: list[AnyMessage], summary: dict[str, Any] | None) -
 
 
 def inject(messages: list[AnyMessage], summary: dict[str, Any] | None, max_turns: int,
-           trim=None) -> list[AnyMessage]:
-    """The model's view of the thread: [summary note, ack] + the verbatim turns after the summary boundary."""
+           trim=None, *, opener: bool = True) -> list[AnyMessage]:
+    """The model's view of the thread: [opening instruction + summary note, ack] + the verbatim turns after the
+    summary boundary. A short first owner message that was folded or trimmed away is kept verbatim (it usually sets
+    the task, e.g. "answer this quiz"; 2026-11-11: the local summary dropped it and the model took grading for a
+    new question)."""
     from .graphs.main import trim_history  # late: graphs.main imports this module
     trim = trim or trim_history
     start = boundary_index(messages, summary)
+    note = pinned = ""
     if start is None:
-        return trim(messages, max_turns)
-    rest = trim(messages[start:], max_turns)
-    note = (summary.get("summary") or "").strip()
-    pinned = (summary.get("pinned") or "").strip()
-    pin_min = int(cfg().get("pin_min_chars", 1500))
-    if pinned and any(isinstance(m, HumanMessage) and len(_text(m.content)) >= pin_min for m in rest):
-        pinned = ""  # a newer long paste is in the verbatim turns: only the latest version is kept
-    if not note and not pinned:
+        rest = trim(messages, max_turns)
+    else:
+        rest = trim(messages[start:], max_turns)
+        note = (summary.get("summary") or "").strip()
+        pinned = (summary.get("pinned") or "").strip()
+        pin_min = int(cfg().get("pin_min_chars", 1500))
+        if pinned and any(isinstance(m, HumanMessage) and len(_text(m.content)) >= pin_min for m in rest):
+            pinned = ""  # a newer long paste is in the verbatim turns: only the latest version is kept
+    first = opening(messages, rest) if opener else ""
+    if not note and not pinned and not first:
         return rest
-    body = "Summary of our earlier conversation (older turns, condensed; use it as context, do not answer it):\n"
-    body += note or "(nothing notable)"
-    if pinned:
-        body += "\n\nThe owner's latest long pasted text / attachment from those turns, verbatim:\n" + pinned
-    return [HumanMessage(body), AIMessage("OK."), *rest]
+    parts = []
+    if first:
+        parts.append("The owner's opening message of this conversation, verbatim (it sets the task and still "
+                     "applies unless the owner changed it later):\n" + first)
+    if note or pinned:
+        body = "Summary of our earlier conversation (older turns, condensed; use it as context, do not answer it):\n"
+        body += note or "(nothing notable)"
+        if pinned:
+            body += "\n\nThe owner's latest long pasted text / attachment from those turns, verbatim:\n" + pinned
+        parts.append(body)
+    return [HumanMessage("\n\n".join(parts)), AIMessage("OK."), *rest]
+
+
+def opening(messages: list[AnyMessage], view: list[AnyMessage]) -> str:
+    """The thread's first owner message when it is short and missing from `view`, else ''."""
+    hs = human_idx(messages)
+    if not hs:
+        return ""
+    first = messages[hs[0]]
+    text = _text(first.content).strip()
+    if not text or len(text) > int(cfg().get("opener_max_chars", 500)) or any(m is first for m in view):
+        return ""
+    return text
 
 
 # ---------------------------------------------------------------- storage

@@ -232,11 +232,13 @@ def numbers_in(text: str) -> set[str]:
     return out
 
 
-def plain_history(messages: list[AnyMessage], max_turns: int, summary: dict[str, Any] | None = None) -> list[AnyMessage]:
+def plain_history(messages: list[AnyMessage], max_turns: int, summary: dict[str, Any] | None = None,
+                  *, opener: bool = True) -> list[AnyMessage]:
     """Earlier turns as plain user/assistant text: tool calls and results (and old sources) are left out,
-    so any provider accepts the history without tool definitions. `summary`: the thread's rolling summary (§history)."""
+    so any provider accepts the history without tool definitions. `summary`: the thread's rolling summary (§history).
+    `opener=False`: no pinned opening message (search planning wants the recent turns only)."""
     out: list[AnyMessage] = []
-    for m in history.inject(messages, summary, max_turns):
+    for m in history.inject(messages, summary, max_turns, opener=opener):
         if isinstance(m, HumanMessage):
             out.append(HumanMessage(_text(m.content)))
         elif isinstance(m, AIMessage) and not isinstance(m, ToolMessage) and _text(m.content).strip():
@@ -1256,7 +1258,7 @@ def build_grounded_graph(
             + ("\nThe earlier conversation is only there to resolve what the latest request refers to (it, that, "
                "the price, 那個, 它); search for the latest request." if search_history > 0 else ""))
         # +1: the window includes the current turn, which is dropped below
-        history = plain_history(s["messages"], search_history + 1)[:-1] if search_history > 0 else []
+        history = plain_history(s["messages"], search_history + 1, opener=False)[:-1] if search_history > 0 else []
         try:
             raw = await call(s, budget, "plan_search", sysmsg,
                              [*history, HumanMessage(f"Latest request (with clarifications so far):\n{s['question']}")], 300)

@@ -574,6 +574,9 @@ Run a `harness-memory` **MCP server** (inside agent-api, bound to 127.0.0.1) and
   Summary sections: constraints/preferences (never dropped), done actions, question → conclusion with exact facts,
   sources, corrections, open items; tool output, excerpts, thinking and small talk are dropped. The latest long owner
   paste/attachment (≥ `pin_min_chars`) from folded turns stays verbatim until a newer one is in the window.
+  The thread's first owner message (≤ `opener_max_chars`, usually the task, e.g. "answer this quiz") stays verbatim
+  ahead of the summary whenever it is folded or cut by `max_history_turns` (2026-11-11: the 9B summary dropped it
+  and the model took the owner's grading for quiz question 21); search planning leaves it out.
   Verified live 2026-11-09: 48-turn thread, 2.5k-char summary in 12 s on qwen3.5:9b.
 - **Long-term (`PostgresStore`) namespaces:** `("me","profile")`, `("me","episodes")`, `("me","coding_episodes")`, `("me","procedures")`.
 - **RAG tables:** `documents`, `chunks(id, doc_id, text, embedding vector, tsv/trgm, source, path, date, privacy_tag, hash)`; HNSW index.
