@@ -577,6 +577,9 @@ Run a `harness-memory` **MCP server** (inside agent-api, bound to 127.0.0.1) and
   The thread's first owner message (≤ `opener_max_chars`, usually the task, e.g. "answer this quiz") stays verbatim
   ahead of the summary whenever it is folded or cut by `max_history_turns` (2026-11-11: the 9B summary dropped it
   and the model took the owner's grading for quiz question 21); search planning leaves it out.
+  Earlier answers enter the model context and the summariser without the code-added "我理解為：…" echo line, the
+  "搜尋結果：" link list and the verification-limit note (cited "來源：" stay; `history.strip_decorations`). On the
+  2026-11-10 quiz thread this cut the verbatim estimate ~60% (450 → 173 tokens/turn).
   Verified live 2026-11-09: 48-turn thread, 2.5k-char summary in 12 s on qwen3.5:9b.
 - **Long-term (`PostgresStore`) namespaces:** `("me","profile")`, `("me","episodes")`, `("me","coding_episodes")`, `("me","procedures")`.
 - **RAG tables:** `documents`, `chunks(id, doc_id, text, embedding vector, tsv/trgm, source, path, date, privacy_tag, hash)`; HNSW index.

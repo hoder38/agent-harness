@@ -62,6 +62,35 @@ def est_tokens(text: str) -> int:
     return cjk + (len(text) - cjk) // 4
 
 
+def _decor() -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    from .graphs.grounded import LABELS  # late: grounded imports this module
+    echo = ("我理解為：", "My understanding:")
+    blocks = tuple(L["links"] + "\n" for L in LABELS.values())
+    limits = tuple(L["exhausted"].split("{")[0] for L in LABELS.values())
+    return echo, blocks, limits
+
+
+def strip_decorations(text: str) -> str:
+    """An answer without what the code added around it: the leading "我理解為：…" echo line, the trailing
+    search-results list and the verification-limit note (2026-11-11: they were much of each quiz turn, and the model
+    copied its own wrong echo into later turns). Cited sources stay. The checkpointed thread keeps everything."""
+    echo, blocks, limits = _decor()
+    paras = text.split("\n\n")
+    if paras and paras[0].startswith(echo) and len(paras) > 1:
+        paras = paras[1:]
+    kept = [p for p in paras if not (p.lstrip().startswith(blocks) or p.lstrip().startswith(limits))]
+    out = "\n\n".join(kept).strip()
+    return out or text
+
+
+def _clean(m: AnyMessage) -> AnyMessage:
+    if type(m) is AIMessage and not m.tool_calls and isinstance(m.content, str):
+        t = strip_decorations(m.content)
+        if t != m.content:
+            return m.model_copy(update={"content": t})
+    return m
+
+
 def human_idx(messages: list[AnyMessage]) -> list[int]:
     return [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
 
@@ -102,6 +131,7 @@ def inject(messages: list[AnyMessage], summary: dict[str, Any] | None, max_turns
         if pinned and any(isinstance(m, HumanMessage) and len(_text(m.content)) >= pin_min for m in rest):
             pinned = ""  # a newer long paste is in the verbatim turns: only the latest version is kept
     first = opening(messages, rest) if opener else ""
+    rest = [_clean(m) for m in rest]
     if not note and not pinned and not first:
         return rest
     parts = []
@@ -170,7 +200,7 @@ def plan(messages: list[AnyMessage], summary: dict[str, Any] | None, *, topic_ch
     keep = int(c.get("keep_turns", 6))
     if len(hs) - covered - keep >= int(c.get("compact_every", 10)):
         return keep
-    verbatim = "".join(_text(m.content) for m in messages[start or 0:]
+    verbatim = "".join(_text(_clean(m).content) for m in messages[start or 0:]
                        if isinstance(m, (HumanMessage, AIMessage)) and not isinstance(m, ToolMessage))
     if len(hs) - covered > keep and est_tokens(verbatim) > int(c.get("max_tokens", 12000)):
         return keep
@@ -236,7 +266,7 @@ def transcript(messages: list[AnyMessage], *, pin_min: int, max_chars_each: int 
                 t = t[:300] + " … [long text, kept verbatim separately]"
             lines.append(f"Owner: {t[:max_chars_each]}")
         elif isinstance(m, AIMessage) and not isinstance(m, ToolMessage):
-            t = _THINK.sub("", _text(m.content)).strip()
+            t = strip_decorations(_THINK.sub("", _text(m.content)).strip())
             if t:
                 lines.append(f"Assistant: {t[:max_chars_each]}")
     return "\n\n".join(lines), pinned

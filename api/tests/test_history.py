@@ -57,6 +57,20 @@ def test_short_opening_message_stays_verbatim_when_folded_or_trimmed(monkeypatch
     assert "x" * 21 not in history.inject(msgs, summ(3, msgs), 20)[0].content
 
 
+def test_echo_line_and_search_links_are_left_out_of_history_but_cited_sources_stay(monkeypatch):
+    monkeypatch.setattr(history, "cfg", lambda: C)
+    ans = ("我理解為：事實查詢—「試題 21」\n\n(B) 錯。[1]\n\n來源：\n[1] 法規 — https://law/1 (2026)\n\n"
+           "搜尋結果：\n• A — https://a\n• B — https://b\n\n⚠️ 已達查證上限（時間），部分內容未經查證。")
+    assert history.strip_decorations(ans) == "(B) 錯。[1]\n\n來源：\n[1] 法規 — https://law/1 (2026)"
+    plain = "我理解為這樣比較好。\n\n搜尋結果：沒有"                 # owner-style prose, not the code's blocks
+    assert history.strip_decorations(plain) == plain
+    msgs = [HumanMessage("q"), AIMessage(ans)]
+    view = history.inject(msgs, None, 20)
+    assert view[1].content.startswith("(B) 錯") and msgs[1].content == ans   # the thread itself is unchanged
+    assert "https://a" not in history.transcript(msgs, pin_min=1500)[0]
+    assert history.strip_decorations("我理解為：x\n\n搜尋結果：\n• a") == "我理解為：x\n\n搜尋結果：\n• a"  # nothing left: keep
+
+
 def test_plan_triggers_on_turn_count_tokens_and_topic_change():
     assert history.plan(convo(4), None, topic_changed=False, c=C) is None
     assert history.plan(convo(5), None, topic_changed=False, c=C) == 2          # 5 - 0 - 2 >= 3
