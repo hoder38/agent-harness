@@ -206,12 +206,32 @@ def _fill_empty_replies(msgs: list[dict[str, Any]]) -> None:
             m["content"] = last_tool
 
 
-@router.get("/threads")
-async def list_threads(owner: str = Depends(require_owner)):
-    prefixes = ("web:",)
+def _tag_runs(msgs: list[dict[str, Any]], feedback: dict[str, dict[str, Any]]) -> None:
+    """Give each run's final reply its run_id (the owner's message id is the run id; a clarify answer is
+    reply-<run>-<n>) and the owner's 👍/👎, so the chat can show rating buttons under it."""
+    run, last = None, {}
+    for i, m in enumerate(msgs):
+        mid = str(m.get("id") or "")
+        if m["role"] == "user":
+            run = mid.split("-")[1] if mid.startswith("reply-") else mid or None
+        elif m["role"] == "assistant" and run and m.get("content") and not mid.startswith("clarify-"):
+            last[run] = i
+    for run, i in last.items():
+        msgs[i]["run_id"] = run
+        if fb := feedback.get(run):
+            msgs[i]["feedback"] = "up" if fb["polarity"] > 0 else "down"
+
+
+def _owner_prefixes() -> tuple[str, ...]:
+    prefixes: tuple[str, ...] = ("web:",)
     if uid := get_settings().line_owner_user_id:
         prefixes += (f"line:{uid}",)
-    rows = await db.list_threads(prefixes)
+    return prefixes
+
+
+@router.get("/threads")
+async def list_threads(owner: str = Depends(require_owner)):
+    rows = await db.list_threads(_owner_prefixes())
     r = state.get_redis()
     private = {t["thread_id"] for t in rows if await state.is_thread_private(r, t["thread_id"])}
     return {"threads": [{"id": _public_tid(r["thread_id"]),
@@ -266,6 +286,7 @@ async def get_thread(tid: str, request: Request, owner: str = Depends(require_ow
     snap = await graph.aget_state({"configurable": {"thread_id": thread_id}})
     msgs = [s for m in (snap.values or {}).get("messages", []) if (s := _serialize(m))]
     _fill_empty_replies(msgs)
+    _tag_runs(msgs, await db.thread_feedback(thread_id))
     question = None
     if pending and snap.interrupts:
         v = snap.interrupts[0].value or {}
@@ -273,6 +294,22 @@ async def get_thread(tid: str, request: Request, owner: str = Depends(require_ow
                     "options": v.get("options") or []}
     return {"thread_id": thread_id, "messages": msgs, "pending": question,
             "private": await state.is_thread_private(r, thread_id)}
+
+
+class FeedbackBody(BaseModel):
+    polarity: Literal["up", "down"] | None   # None clears the rating
+    comment: str = Field(default="", max_length=2000)
+
+
+@router.put("/runs/{run_id}/feedback")
+async def put_feedback(run_id: str, body: FeedbackBody, owner: str = Depends(require_owner)):
+    """The owner's 👍/👎 on one answer (stored for later curation; the chat pipeline does not read it)."""
+    thread_id = await db.run_thread(run_id)
+    if not thread_id or not thread_id.startswith(_owner_prefixes()):
+        raise HTTPException(404, "unknown run")
+    polarity = {"up": 1, "down": -1}.get(body.polarity or "")
+    await db.set_feedback(run_id, thread_id, polarity, body.comment.strip() if polarity == -1 else "")
+    return {"run_id": run_id, "feedback": body.polarity}
 
 
 class KillSwitchBody(BaseModel):

@@ -202,7 +202,9 @@ async def submit(job: Job, enqueue: Enqueue, *, delivery: dict[str, Any] | None 
     )
     corrected = None
     corr_th = (pol.get("thresholds") or {}).get("correction", 0.6)
-    if prev and not pending and router.correction > corr_th:
+    fb_th = (pol.get("thresholds") or {}).get("feedback", 0.6)
+    # Feedback on earlier answers ("第5題你錯了") is not a restated request: no merge (2026-11-10 quiz thread).
+    if prev and not pending and router.correction > corr_th and router.feedback <= fb_th:
         # The owner says the last reply misread them: classify both messages as one request, from scratch.
         corrected = {"text": f"{prev['text']}\n{gr.text}", "redacted_text": f"{prev['redacted_text']}\n{gr.redacted_text}"}
         first = router
@@ -241,8 +243,8 @@ async def submit(job: Job, enqueue: Enqueue, *, delivery: dict[str, Any] | None 
     elif clarify_ctx:
         await state.clear_clarify_ctx(r, job.thread_id)
     if not pending:
-        latest = corrected or {"text": gr.text, "redacted_text": gr.redacted_text}
-        await state.set_prev_msg(r, job.thread_id, text=latest["text"], redacted_text=latest["redacted_text"],
+        # Only this message: storing the merged correction made every later correction carry all earlier ones.
+        await state.set_prev_msg(r, job.thread_id, text=gr.text, redacted_text=gr.redacted_text,
                                  ttl_s=int(clarify_cfg.get("previous_ttl_s", 3600)))
     latency = int((time.monotonic() - t0) * 1000)
 

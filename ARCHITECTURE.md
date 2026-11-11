@@ -138,7 +138,7 @@ class Job(BaseModel):
 
 | Channel | Endpoint | Auth | Notes |
 |---|---|---|---|
-| nodeReact | `POST /api/agent/threads/{id}/runs` (SSE stream), `GET /api/agent/threads/{id}`, `POST /api/agent/runs/{id}/resume`, `POST /api/agent/runs/{id}/cancel`, `/api/agent/todos` CRUD, `/api/agent/inbox`, `POST /api/agent/uploads` | Short-lived JWT issued by nodeReact (see §4a) | Complex chat, todos, approvals, uploads |
+| nodeReact | `POST /api/agent/threads/{id}/runs` (SSE stream), `GET /api/agent/threads/{id}`, `POST /api/agent/runs/{id}/resume`, `POST /api/agent/runs/{id}/cancel`, `PUT /api/agent/runs/{id}/feedback`, `/api/agent/todos` CRUD, `/api/agent/inbox`, `POST /api/agent/uploads` | Short-lived JWT issued by nodeReact (see §4a) | Complex chat, todos, approvals, uploads |
 | LINE | `POST /line/webhook` | Verify `X-Line-Signature`; allowlist owner LINE userId | Reply quickly with reply token; long jobs reply later via push API. Never send PRIVATE content to LINE. **VERIFY** current reply-token expiry and content-download retention. |
 | Cron | arq cron `schedules_cron` reads the `schedules` table every minute (Asia/Taipei) | internal | morning brief, nightly eval, owner prompts (§19) |
 | Events | `POST /events/{source}` | per-source HMAC (`X-Hub-Signature-256`) | GitHub webhook etc. → Inbox item only, never an agent run (§19) |
@@ -152,6 +152,15 @@ class Job(BaseModel):
   refreshes before expiry.
 - agent-api verifies signature, `aud`, `iss`, `exp`; `sub` must equal configured owner.
 - Change in nodeReact is limited to this one endpoint + the agent chat page; no other nodeReact changes.
+- **Answer ratings (2026-11-11).** `GET /threads/{tid}` gives each run's final assistant message its `run_id` (the
+  owner's message id is the run id; a clarify answer is `reply-<run>-<n>`; clarifying questions get none) and the
+  owner's `feedback` (`up`/`down`). `PUT /runs/{run_id}/feedback {"polarity": "up"|"down"|null, "comment"}` stores one
+  row per run in Postgres `feedback` (run_id, thread_id, polarity ±1, comment, source `button`, timestamps); `null`
+  clears it, a comment is kept only with 👎 (≤ 2000 chars), and the run must be in the decision log on a `web:` or the
+  owner's LINE thread (else 404). The chat shows 👍/👎 under each rated-able reply and asks for an optional reason on
+  👎. Nothing reads the table yet: it is for later curation and evals (§10), and a consumer must respect the thread's
+  privacy (a PRIVATE thread's comment is stored as typed). Feedback typed into the chat is detected by the router
+  instead (§6 `feedback`).
 
 Idempotency: `dedupe_key` stored in Redis `SET NX` with TTL 24h; duplicates are dropped.
 
@@ -337,6 +346,10 @@ questions = {
                                  "facts about a named product, person, place, game, film or company, prices, ... "
                                  "Greetings, feelings, opinions, creative writing, maths, reasoning and general "
                                  "common knowledge need no web search"),
+  "feedback": Noul(instructions="The current message only comments on the assistant's earlier answer(s), grading "
+                                "or criticising or praising them (right/wrong, 你錯了, 你算錯了, 你沒回答, score, the "
+                                "correct answer, too long), and contains no new question or task and no restatement "
+                                "of the user's own request"),
 }
 ```
 **Task type and corrections (2026-10-29).** `task_type` picks the graph branch (only `shopping` searches stores);
@@ -348,6 +361,22 @@ no new question scored ≥ 0.25 in 157 owner messages) with a previous message m
 `previous + "\n" + current` again as one fresh request (the first result is discarded) and pass that text to the graph
 as `correction`; the graph answers it and drops the shopping session. Measured on Jev: real corrections 0.95,
 other follow-ups ≤ 0.1; 「推薦適合冷凍且富含纖維素的食材」 → advice 1.0, 「想買調味料罐 500以下」 → shopping 0.98.
+`prevmsg` always stores just the current message, never the merged correction: until 2026-11-11 each correction carried
+every earlier one (a quiz thread's grading grew from 55 to 388 chars over 7 turns and became the graph's question).
+**Feedback on earlier answers (2026-11-11).** `feedback` > `thresholds.feedback` (0.6) means the owner is judging
+earlier answers (「第5題答案是對… 你共錯這三題」, 「你算錯了」, 「回答得很好」), not asking something new. On 2026-11-10 such
+grading was rewritten to 「試題21」 and answered as a quiz question. The pipeline then skips the correction merge;
+`decision.py` rule 3a skips clarify (rule 3) and the task-type question (3b) and sets `Decision.feedback`. The
+grounded graph (`state.feedback`) skips the rewrite in `resolve_request`, KB lookup, web search and shopping, echoes
+「我理解為：對先前回答的回饋—「…」」 and composes with `FEEDBACK_RULE`: find the answers meant in the conversation,
+re-check any marked wrong (agree with the reason, or politely say why the owner's point looks mistaken), follow a
+requested style, keep it short. A message that both restates the request and judges answers usually scores higher on
+`correction`; if the merged previous + current text then scores `feedback`, the turn is still handled as feedback.
+Calibrated on Jev with 19 samples: grading, praise, 「你沒回答到第三題」 and "That's wrong, it's Canberra" 0.88–0.96;
+quiz questions, 「以下為新題目…」, 「不是，我是說台中的天氣」, 「好，下一題」, 「那價格呢？」 0.02–0.18; 「我是回答你做的前20題的答題正確率
+不是問新問題」 0.53 alone (correction 0.89) but 0.87 merged with the grading before it. Only the router's flag is used:
+it does not say which earlier answers are meant (the compose model reads the conversation). Explicit per-answer ratings
+are the chat's 👍/👎 buttons (§4a).
 Router input is `[Previous message] … \n[Current message] …` when the thread had a message within
 `clarify.previous_ttl_s` (Redis `prevmsg:{thread_id}`), so follow-ups are not judged ambiguous on their own.
 `ambiguous` wording was calibrated on Jev (2026-10-22): broader "missing time/place/version" phrasing scored most

@@ -684,3 +684,18 @@ async def test_cloud_tiers_see_the_turns_photos(redis, policy, model, private, s
     if sees:
         assert draft.content[0] == {"type": "text", "text": "which is cheapest per gram"}
         assert draft.content[1]["type"] == "image_url"
+
+
+async def test_feedback_turn_is_not_rewritten_searched_or_answered_as_a_new_question(make, policy):
+    pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "always_search": True}}
+    g, llm, web = make({"plan_search": PLAN, "resolve_request": {"resolved_request": "試題21"},
+                        "compose": "抱歉，第2題應為「錯」。"}, pol=pol)
+    await run(g, inp("試題1 對或錯？", needs_web=0.1))
+    calls = len(llm.calls)
+    out, _ = await run(g, {**inp("第2題答案是對 你錯了", needs_web=0.1, feedback=True),
+                           "messages": [HumanMessage("第2題答案是對 你錯了", id="m2")], "run_id": "r2"})
+    assert "resolve_request" not in llm.calls[calls:] and "plan_search" not in llm.calls[calls:]
+    assert not web.searches
+    sysmsg = next(m for t, m in reversed(llm.seen) if t == "compose")[0].content
+    assert "feedback on your earlier answer" in sysmsg
+    assert out["messages"][-1].content.startswith("我理解為：對先前回答的回饋—「第2題答案是對 你錯了」")

@@ -83,6 +83,11 @@ def decide(
                 reasons.append(f"2: PRIVATE → local (was {model})")
             model = "local"
 
+    # 3a. the owner judges earlier answers (right/wrong, praise): nothing new to clarify or classify
+    feedback = router.feedback > th.get("feedback", 0.6) and not resuming
+    if feedback:
+        reasons.append(f"3a: feedback {router.feedback:.2f} > {th.get('feedback', 0.6)} → about earlier answers, no clarify")
+
     # 3. ambiguous intent → ask on a local model; the tier is decided once the intent is clear
     conf_clarify = th.get("clarify_below", 0.7)
     amb_th = th.get("ambiguous", 0.7)
@@ -92,7 +97,7 @@ def decide(
         why.append(f"confidence {router.intent_confidence:.2f} < {conf_clarify}")
     if router.ambiguous > amb_th:
         why.append(f"ambiguous {router.ambiguous:.2f} > {amb_th}")
-    if why and "route" not in locked:
+    if why and "route" not in locked and not feedback:
         if resuming:
             reasons.append(f"3: {' & '.join(why)} but this answers the graph's question → the graph decides")
         elif job.attachments:
@@ -110,7 +115,7 @@ def decide(
 
     # 3b. unsure what kind of answer is wanted → the graph asks the owner to pick (options from task labels)
     task_type = router.task_type
-    confirm_task = _confirm_task(router, th, policy, reasons)
+    confirm_task = [] if feedback else _confirm_task(router, th, policy, reasons)
     if confirm_task and job.attachments and not (resuming or private) and route in ("chat", "clarify"):
         # the files are the subject: a near-tie goes to the reading that answers from them, not a web pipeline
         types = set((policy.get("clarify") or {}).get("confirm_task_types", ["shopping"]))
@@ -190,7 +195,8 @@ def decide(
         queue = "background"
 
     return Decision(route=route, model=model, queue=queue, risky=risky, private=private,
-                    task_type=task_type, needs_web=router.needs_web, confirm_task=confirm_task, reasons=reasons)
+                    task_type=task_type, needs_web=router.needs_web, confirm_task=confirm_task, feedback=feedback,
+                    reasons=reasons)
 
 
 def _confirm_task(router: RouterResult, th: dict[str, Any], policy: dict[str, Any], reasons: list[str]) -> list[str]:

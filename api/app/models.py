@@ -61,6 +61,7 @@ class RouterResult(BaseModel):
     task_probs: dict[str, float] = {}         # probability per task type (best effort for LLM/rule routers)
     correction: float = 0.0   # the message corrects how the previous one was understood
     needs_web: float = 1.0    # answering needs a web search (rules router: unknown, so search)
+    feedback: float = 0.0     # the message only judges earlier answers (right/wrong, praise), no new request
     source: Literal["jev", "qwen", "cloud_fast", "rules"]
     latency_ms: int = 0
     errors: list[str] = []
@@ -93,4 +94,5 @@ class Decision(BaseModel):
     task_type: str | None = None
     needs_web: float | None = None  # router's needs_web; None (older payloads) = search as before
     confirm_task: list[str] = []    # ≥2 task types to ask the owner to choose between (low router confidence)
+    feedback: bool = False          # the owner is judging earlier answers: no new question, no clarify or search
     reasons: list[str]

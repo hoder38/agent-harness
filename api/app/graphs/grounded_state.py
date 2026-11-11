@@ -92,6 +92,7 @@ class GroundedState(MessagesState, total=False):
     answer_task_type: str | None        # router's reading of a free-text answer to that question
     intent_answered: bool               # internal: the last wait_answer answered the task-type question
     correction: str | None              # previous + current message when this turn corrects the last reply
+    feedback: bool                      # router: the owner judges earlier answers (no rewrite, search or clarify)
     question: str                       # turn text + clarification answers
     clarifications: list[Clarification]
     assumptions: list[str]

@@ -10,6 +10,7 @@ thresholds:
   task_confirm_below: 0.7 # top task_type probability < this ...
   task_margin: 0.3        # ... or top-2 gap < this -> ask the owner which kind of answer (clarify.confirm_task_types)
   correction: 0.35        # router `correction` above this -> re-route previous + current message as one request (0.6 until 2026-11-09)
+  feedback: 0.6           # router `feedback` above this -> the owner judges earlier answers: no merge, clarify or search
 
 # Phase 11: morning brief (app/brief.py). Built in code, no model call. The full brief (calendar, due todos, weather,
 # Inbox counts, spend) goes to the private web thread `web:brief` + an Inbox item; LINE only gets weather and counts.

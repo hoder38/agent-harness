@@ -291,3 +291,24 @@ async def test_correction_reroutes_previous_and_current_message_together(redis, 
     payload = enq.calls[-1]["payload"]
     assert payload["correction"] == "推薦冷凍食材\n不是，我是問蔬菜" and payload["text"] == "不是，我是問蔬菜"
     assert any("correction" in r for r in res.decision.reasons)
+    # The next correction pairs with the last message only, not the merged one (2026-11-10: it snowballed).
+    await pipeline.submit(job("還有水果", key="c"), enq)
+    assert seen[-1] == "不是，我是問蔬菜\n還有水果"
+
+
+async def test_feedback_on_earlier_answers_is_not_merged_or_clarified(redis, enq, monkeypatch):
+    seen: list[str] = []
+
+    async def fake_route(**kw):
+        seen.append(kw["redacted_text"])
+        fb = "你錯了" in kw["redacted_text"]
+        return RouterResult(intent="chat", intent_confidence=0.5 if fb else 0.95, tier="local", source="jev",
+                            task_type="factual", task_probs={"factual": 0.9}, correction=0.6 if fb else 0.0,
+                            ambiguous=0.9 if fb else 0.0, feedback=0.9 if fb else 0.0)
+
+    monkeypatch.setattr(pipeline, "route", fake_route)
+    await pipeline.submit(job("試題20 …", key="a"), enq)
+    res = await pipeline.submit(job("第5題答案是對 你錯了", key="b"), enq)
+    assert len(seen) == 2 and res.decision.feedback and res.decision.route == "chat"
+    payload = enq.calls[-1]["payload"]
+    assert "correction" not in payload and payload["decision"]["feedback"] is True

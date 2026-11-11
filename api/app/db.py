@@ -124,6 +124,18 @@ CREATE TABLE IF NOT EXISTS events (
     UNIQUE (source, event_id)
 );
 
+-- owner's 👍/👎 on an answer (web chat buttons), one row per run; read by later curation, never sent to models
+CREATE TABLE IF NOT EXISTS feedback (
+    run_id          TEXT PRIMARY KEY,
+    thread_id       TEXT NOT NULL,
+    polarity        SMALLINT NOT NULL CHECK (polarity IN (-1, 1)),
+    comment         TEXT NOT NULL DEFAULT '',
+    source          TEXT NOT NULL DEFAULT 'button',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS feedback_thread ON feedback (thread_id);
+
 CREATE TABLE IF NOT EXISTS eval_runs (
     id              BIGSERIAL PRIMARY KEY,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -263,3 +275,31 @@ async def set_thread_hidden(thread_id: str, hidden: bool) -> None:
                ON CONFLICT (thread_id) DO UPDATE SET hidden = EXCLUDED.hidden, updated_at = now()""",
             (thread_id, hidden),
         )
+
+
+async def run_thread(run_id: str) -> str | None:
+    """The thread a run belongs to, from the decision log."""
+    async with get_pool().connection() as conn:
+        cur = await conn.execute("SELECT thread_id FROM decisions WHERE run_id = %s ORDER BY id LIMIT 1", (run_id,))
+        row = await cur.fetchone()
+        return row["thread_id"] if row else None
+
+
+async def set_feedback(run_id: str, thread_id: str, polarity: int | None, comment: str = "") -> None:
+    """polarity 1/-1 stores (or replaces) the owner's rating of a run's answer; None clears it."""
+    async with get_pool().connection() as conn:
+        if polarity is None:
+            await conn.execute("DELETE FROM feedback WHERE run_id = %s", (run_id,))
+            return
+        await conn.execute(
+            """INSERT INTO feedback (run_id, thread_id, polarity, comment) VALUES (%s, %s, %s, %s)
+               ON CONFLICT (run_id) DO UPDATE SET polarity = EXCLUDED.polarity, comment = EXCLUDED.comment,
+                                                 updated_at = now()""",
+            (run_id, thread_id, polarity, comment),
+        )
+
+
+async def thread_feedback(thread_id: str) -> dict[str, dict[str, Any]]:
+    async with get_pool().connection() as conn:
+        cur = await conn.execute("SELECT run_id, polarity, comment FROM feedback WHERE thread_id = %s", (thread_id,))
+        return {r["run_id"]: {"polarity": r["polarity"], "comment": r["comment"]} for r in await cur.fetchall()}
