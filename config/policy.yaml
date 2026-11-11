@@ -1,6 +1,6 @@
 # Decision-layer policy (hot-reloaded on mtime change). Bump `version` on every change and
 # review with `python -m app.tools.replay --policy config/policy.next.yaml --since 14d` first.
-version: 2026-11-10.1
+version: 2026-11-11.1
 
 thresholds:
   clarify_below: 0.7      # intent confidence < this -> route=clarify on a local model (no tier bump)
@@ -203,7 +203,9 @@ history:
   pin_min_chars: 1500      # an older owner message this long (paste / attachment) stays verbatim; latest one only
   pin_max_chars: 4000
   opener_max_chars: 500    # the thread's first owner message (the task, e.g. "answer this quiz") stays verbatim when folded/trimmed
-  model: local             # PRIVATE threads always use local
+  # 2026-11-11 owner: cloud_fast (local 9B kept 4 of 30 quiz turns in 871 chars, dropped Q1-19). PRIVATE threads
+  # and the cloud kill switch still use local.
+  model: cloud_fast
 
 queues:
   interactive: { name: "arq:interactive", timeout_s: 300 }

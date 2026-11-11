@@ -597,7 +597,8 @@ Run a `harness-memory` **MCP server** (inside agent-api, bound to 127.0.0.1) and
 - **Short-term:** LangGraph checkpoints per thread (never rewritten). **Rolling compaction** (`app/history.py`,
   policy `history`, 2026-11-09): the model sees one running summary of older turns (table `thread_summaries`) + the
   turns after it verbatim (cap `executor.max_history_turns`). After a reply, `compact_thread` (background queue,
-  local model; PRIVATE threads always local, summary stays private) folds all but the last `keep_turns` (6) when
+  model `history.model`, cloud_fast since 2026-11-11; PRIVATE threads and the cloud kill switch use local, summary
+  stays private) folds all but the last `keep_turns` (6) when
   `compact_every` (10) turns are unsummarised or the verbatim part exceeds `max_tokens` (12k est.), or all but
   `topic_keep_turns` (2) when the task type changes (chitchat ignored). Skipped while a clarifying question is pending.
   Summary sections: constraints/preferences (never dropped), done actions, question → conclusion with exact facts,
@@ -606,6 +607,9 @@ Run a `harness-memory` **MCP server** (inside agent-api, bound to 127.0.0.1) and
   The thread's first owner message (≤ `opener_max_chars`, usually the task, e.g. "answer this quiz") stays verbatim
   ahead of the summary whenever it is folded or cut by `max_history_turns` (2026-11-11: the 9B summary dropped it
   and the model took the owner's grading for quiz question 21); search planning leaves it out.
+  Summariser comparison 2026-11-11 (that quiz thread, 30 turns folded 10 at a time): the 9B dropped the opener,
+  invented an open item ("no quiz questions received yet") and mixed the two quiz rounds; cloud_fast kept the
+  instruction, the owner's three corrections and the round split (38 s vs 79 s). Neither lists every Q→A.
   Earlier answers enter the model context and the summariser without the code-added "我理解為：…" echo line, the
   "搜尋結果：" link list and the verification-limit note (cited "來源：" stay; `history.strip_decorations`). On the
   2026-11-10 quiz thread this cut the verbatim estimate ~60% (450 → 173 tokens/turn).

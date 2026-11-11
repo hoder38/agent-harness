@@ -151,3 +151,36 @@ async def test_compact_thread_folds_turns_before_keep_into_the_previous_summary(
     assert isinstance(llm.seen[0][0], SystemMessage)
     assert saved["summary"] == "NEW SUMMARY" and saved["covered"] == 4
     assert history.inject(msgs, {**prev, **saved}, 20)[2].content == "q4"
+
+
+async def test_compaction_uses_the_configured_cloud_model_except_private_threads_or_the_kill_switch(monkeypatch, redis):
+    from app import state
+    from app.jobs import memory_jobs
+    from app.llm import client
+
+    msgs = convo(6)
+    used = []
+
+    async def load(tid, private):
+        return None
+
+    async def save(tid, **kw):
+        pass
+
+    async def thread_messages(cp, tid):
+        return msgs
+
+    def make_llm(alias, ks, **kw):
+        used.append(alias)
+        return FakeLLM()
+
+    monkeypatch.setattr(history, "cfg", lambda: {**C, "model": "cloud_fast"})
+    monkeypatch.setattr(history, "load", load)
+    monkeypatch.setattr(history, "save", save)
+    monkeypatch.setattr(memory_jobs, "thread_messages", thread_messages)
+    monkeypatch.setattr(client, "make_llm", make_llm)
+    await history.compact_thread({"checkpointer": None}, {"thread_id": "web:t", "keep": 2})
+    await history.compact_thread({"checkpointer": None}, {"thread_id": "web:t", "keep": 2, "private": True})
+    await state.set_killswitch(state.get_redis(), "cloud")
+    await history.compact_thread({"checkpointer": None}, {"thread_id": "web:t", "keep": 2})
+    assert used == ["cloud_fast", "local", "local"]

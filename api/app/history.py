@@ -308,10 +308,11 @@ async def compact_thread(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[s
         return {"status": "skipped", "reason": "nothing to fold"}
     model = str(c.get("model", "local"))
     private = bool(payload.get("private")) or await state.is_thread_private(r, tid) or bool(prev and prev["private"])
-    if private:
+    ks = await state.get_killswitch(r)
+    if private or (model not in ("local", "local_cpu") and ks in ("cloud", "all")):
         model = "local"
     t0 = time.monotonic()
-    llm = make_llm(model, await state.get_killswitch(r), timeout_s=180)
+    llm = make_llm(model, ks, timeout_s=180)
     sem = (state.GpuSemaphore(r, int(config.policy().get("gpu_concurrency", 2))) if model in ("local", "local_cpu")
            else contextlib.nullcontext())
     async with sem:
