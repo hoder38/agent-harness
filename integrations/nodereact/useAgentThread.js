@@ -57,7 +57,11 @@ export function useAgentThread(threadId) {
     const finish = (status) => (e) => {
       const data = e.data ? JSON.parse(e.data) : {};
       // done.text is the full answer incl. the Sources / Unverified tail, so it replaces the streamed text.
-      if (status === 'done') appendToLast(() => data.text);
+      if (status === 'done') {
+        appendToLast(() => data.text);
+        // the finished answer can be rated (👍/👎) under its run id
+        setMessages((m) => [...m.slice(0, -1), { ...m[m.length - 1], run_id: res.run_id }]);
+      }
       if (status === 'error') appendToLast((c) => c + `\n\n⚠️ ${data.message}`);
       if (status === 'awaiting_input') {
         const opts = (data.options || []).map((o, i) => `\n${i + 1}. ${o}`).join('');
@@ -101,6 +105,11 @@ export function useAgentThread(threadId) {
     await api(`/runs/${id}/cancel`, { method: 'POST' });
   }, [run, pending]);
   const setKillSwitch = (state) => api('/killswitch', { method: 'PUT', body: JSON.stringify({ state }) });
+  // Rate an answer: 'up' | 'down' | null (clear). History replies carry run_id/feedback from GET /threads/{tid}.
+  const rate = useCallback(async (runId, feedback, comment = '') => {
+    setMessages((m) => m.map((x) => (x.run_id === runId ? { ...x, feedback: feedback || undefined } : x)));
+    await api(`/runs/${runId}/feedback`, { method: 'PUT', body: JSON.stringify({ polarity: feedback, comment }) });
+  }, []);
 
-  return { messages, run, pending, send, resume, skip, cancel, setKillSwitch };
+  return { messages, run, pending, send, resume, skip, cancel, setKillSwitch, rate };
 }
