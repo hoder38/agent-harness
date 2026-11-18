@@ -1,6 +1,6 @@
 # Decision-layer policy (hot-reloaded on mtime change). Bump `version` on every change and
 # review with `python -m app.tools.replay --policy config/policy.next.yaml --since 14d` first.
-version: 2026-11-11.1
+version: 2026-11-18.1
 
 thresholds:
   clarify_below: 0.7      # intent confidence < this -> route=clarify on a local model (no tier bump)
@@ -324,6 +324,10 @@ vault:                       # phase 10a (§10a): Obsidian vault VAULT_DIR -> /v
 memory:                      # phase 10 (§10): app/memory.py, LangGraph PostgresStore
   enabled: true
   auto_extract: true         # local model extracts profile/procedure facts after each turn (background queue)
+  # 2026-11-18 owner: extraction and episode summaries on cloud_fast; PRIVATE threads and the cloud kill switch stay
+  # local. The nightly eval stays keyword-based (no model). copilot_ingest stays local (coding sessions).
+  model: cloud_fast
+  episode_model: cloud_fast
   min_chars: 6
   max_ops_per_turn: 5
   recall_k: 6

@@ -184,3 +184,15 @@ async def test_compaction_uses_the_configured_cloud_model_except_private_threads
     await state.set_killswitch(state.get_redis(), "cloud")
     await history.compact_thread({"checkpointer": None}, {"thread_id": "web:t", "keep": 2})
     assert used == ["cloud_fast", "local", "local"]
+
+
+async def test_memory_jobs_use_cloud_fast_except_private_or_kill_switch(monkeypatch):
+    from app import config
+    from app.jobs import memory_jobs
+
+    monkeypatch.setattr(config, "policy", lambda: {"memory": {"model": "cloud_fast", "episode_model": "local"}})
+    pick = memory_jobs._pick_model
+    assert pick("model", False, "off") == "cloud_fast"
+    assert pick("model", True, "off") == "local"
+    assert pick("model", False, "cloud") == "local"
+    assert pick("episode_model", False, "off") == "local"

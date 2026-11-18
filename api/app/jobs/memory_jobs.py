@@ -3,6 +3,7 @@
 All LLM work here uses the local model (memories may hold PRIVATE text) on the background queue, waits while the
 GPU is GAMING or the kill switch is `all`, and shares the GPU semaphore with interactive runs.
 """
+import contextlib
 import logging
 import time
 from typing import Any
@@ -36,10 +37,10 @@ async def after_turn(redis, *, run_id: str, thread_id: str, user_text: str, answ
             "private": private, "channel": channel}, _job_id=f"mem:{run_id}", _queue_name=_bg_queue(pol))
 
 
-async def _wait_reason(r) -> str | None:
+async def _wait_reason(r, local: bool = True) -> str | None:
     if await state.get_killswitch(r) == "all":
         return "killswitch=all"
-    if await state.get_gpu_state(r) == "GAMING":
+    if local and await state.get_gpu_state(r) == "GAMING":   # cloud models don't need the GPU
         return "GPU GAMING"
     return None
 
@@ -51,14 +52,29 @@ async def _later(ctx: dict[str, Any], fn: str, payload: dict[str, Any], job_id: 
     return {"status": "deferred", "reason": why}
 
 
+LOCAL = ("local", "local_cpu")
+
+
+def _pick_model(key: str, private: bool, ks: str) -> str:
+    """Configured model for a memory job; PRIVATE content and the cloud kill switch stay local."""
+    model = str((config.policy().get("memory") or {}).get(key, "local"))
+    return "local" if private or (model not in LOCAL and ks in ("cloud", "all")) else model
+
+
+def _gate(r, model: str):
+    return (state.GpuSemaphore(r, int(config.policy().get("gpu_concurrency", 2))) if model in LOCAL
+            else contextlib.nullcontext())
+
+
 async def extract_memory(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     r = state.get_redis()
-    if why := await _wait_reason(r):
+    model = _pick_model("model", bool(payload.get("private")), await state.get_killswitch(r))
+    if why := await _wait_reason(r, model in LOCAL):
         return await _later(ctx, "extract_memory", payload, f"mem:{payload['run_id']}", why)
-    pol = config.policy()
-    llm = make_llm("local", await state.get_killswitch(r), timeout_s=120)
-    async with state.GpuSemaphore(r, int(pol.get("gpu_concurrency", 2))):
-        ops = await memory.extract(llm, "local", user_text=payload["text"], answer=payload.get("answer", ""),
+    ks = await state.get_killswitch(r)
+    llm = make_llm(model, ks, timeout_s=120)
+    async with _gate(r, model):
+        ops = await memory.extract(llm, model, user_text=payload["text"], answer=payload.get("answer", ""),
                                    private=bool(payload.get("private")),
                                    source={"thread_id": payload.get("thread_id"), "run_id": payload["run_id"],
                                            "channel": payload.get("channel")})
@@ -87,11 +103,12 @@ async def summarize_episode(ctx: dict[str, Any], payload: dict[str, Any]) -> dic
     if sum(isinstance(m, HumanMessage) for m in msgs) < int((config.policy().get("memory") or {}).get(
             "episode_min_turns", 2)):
         return {"status": "skipped", "reason": "too short"}
-    pol = config.policy()
-    llm = make_llm("local", await state.get_killswitch(r), timeout_s=180)
-    async with state.GpuSemaphore(r, int(pol.get("gpu_concurrency", 2))):
-        text = await memory.summarize_episode(llm, "local", msgs, thread_id=tid,
-                                              private=await state.is_thread_private(r, tid))
+    private = await state.is_thread_private(r, tid)
+    ks = await state.get_killswitch(r)
+    model = _pick_model("episode_model", private, ks)
+    llm = make_llm(model, ks, timeout_s=180)
+    async with _gate(r, model):
+        text = await memory.summarize_episode(llm, model, msgs, thread_id=tid, private=private)
     return {"status": "done" if text else "empty"}
 
 

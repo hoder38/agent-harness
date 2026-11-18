@@ -657,7 +657,7 @@ Run a `harness-memory` **MCP server** (inside agent-api, bound to 127.0.0.1) and
 - Each item stores `{text, privacy, pinned, kind, source, history}`.
 - Writes:
   - Explicit `/remember <fact>` (web/LINE; the fact is private if the thread or fact is private, or Gate 0 finds anything) and the `remember` tool.
-  - **Automatic extraction:** after each non-coding turn, an `extract_memory` job on the background queue asks the local Qwen for add/update/delete ops. Update/delete may touch only the memories the extractor was shown.
+  - **Automatic extraction:** after each non-coding turn, an `extract_memory` job on the background queue asks `memory.model` (cloud_fast since 2026-11-18; PRIVATE and the cloud kill switch use the local Qwen; a cloud model also runs while the GPU is GAMING) for add/update/delete ops. Episode summaries follow `memory.episode_model` the same way; `copilot_ingest` stays local. Update/delete may touch only the memories the extractor was shown.
   - **Episodes:** a thread idle for 30 minutes (with ≥ 2 turns) is summarised into `episodes` (key = thread id; expires after 180 days unless pinned; `sweep_memory_ttl` runs hourly).
   - Background jobs defer while GAMING or when the kill switch is `all`.
 - Conflicts: the newest text wins and the previous 5 versions are kept in `history`.
