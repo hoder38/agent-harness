@@ -1,8 +1,9 @@
 """Copilot session ingest (§9b): hook-triggered job, debounce helper and the nightly reconciler.
 
-Local model only (sessions can hold anything the owner typed); waits while the GPU is GAMING or the kill switch is
-`all`, like the other background memory jobs.
+Model `copilot_ingest.model` (cloud_fast since 2026-11-18; the prompts are redacted first and the session already went
+to a cloud model; the cloud kill switch falls back to local). Waits for the kill switch `all`, and for GAMING when local.
 """
+import contextlib
 import logging
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 from .. import config, copilot_ingest, db, inbox, memory, state
 from ..llm.client import make_llm
 from ..settings import get_settings
-from .memory_jobs import _bg_queue, _later, _wait_reason
+from .memory_jobs import LOCAL, _bg_queue, _later, _wait_reason
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +51,11 @@ async def schedule(redis, session_id: str, *, final: bool) -> str:
 async def ingest_copilot(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     sid = str(payload.get("session_id") or "")
     r = state.get_redis()
-    if why := await _wait_reason(r):
+    ks = await state.get_killswitch(r)
+    model = str(cfg().get("model", "local"))
+    if model not in LOCAL and ks in ("cloud", "all"):
+        model = "local"
+    if why := await _wait_reason(r, model in LOCAL):
         return await _later(ctx, "ingest_copilot", payload, f"copilot:{sid}", why)
     c = cfg()
     d = copilot_ingest.read_session(sid)
@@ -67,16 +72,18 @@ async def ingest_copilot(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[s
         return {"status": "skipped", "reason": "too short"}
 
     pol = config.policy()
-    llm = make_llm("local", await state.get_killswitch(r), timeout_s=180)
+    llm = make_llm(model, ks, timeout_s=180)
     ops: list[dict[str, Any]] = []
-    async with state.GpuSemaphore(r, int(pol.get("gpu_concurrency", 2))):
-        summary = await copilot_ingest.summarize(llm, "local", d)
+    gate = (state.GpuSemaphore(r, int(pol.get("gpu_concurrency", 2))) if model in LOCAL
+            else contextlib.nullcontext())
+    async with gate:
+        summary = await copilot_ingest.summarize(llm, model, d)
         if summary:
             await copilot_ingest.write_episode(d, summary)
         if want_facts:
             prompts = "\n\n".join(copilot_ingest.redact(p)[:1000] for p, _ in d.turns if p.strip())[:3000]
             if memory.worth_extracting(prompts):
-                ops = await memory.extract(llm, "local", user_text=prompts, answer="", private=False,
+                ops = await memory.extract(llm, model, user_text=prompts, answer="", private=False,
                                            source={"thread_id": d.thread_id, "session_id": sid,
                                                    "channel": "copilot_ingest"})
     await copilot_ingest.write_thread(ctx["checkpointer"], d)

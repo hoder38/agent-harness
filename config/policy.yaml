@@ -1,6 +1,6 @@
 # Decision-layer policy (hot-reloaded on mtime change). Bump `version` on every change and
 # review with `python -m app.tools.replay --policy config/policy.next.yaml --since 14d` first.
-version: 2026-11-18.1
+version: 2026-11-18.2
 
 thresholds:
   clarify_below: 0.7      # intent confidence < this -> route=clarify on a local model (no tier bump)
@@ -343,6 +343,7 @@ copilot_ingest:              # phase 6 (§9b/§9c): app/copilot_ingest.py, app/j
   reconcile_days: 3          # ...but only sessions modified within this many days
   min_turns: 1               # sessions with fewer owner prompts are skipped
   extract_facts: true        # on session end, run the profile/procedure extractor over the owner's prompts
+  model: cloud_fast          # 2026-11-18 owner (was local, which misnamed files); kill switch cloud/all -> local
   mcp_recall_k: 6
 
 inbox:                       # phase 7 (§12 L10): app/inbox.py; todos need no config (app/todos.py)
