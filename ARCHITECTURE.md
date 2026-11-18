@@ -45,7 +45,7 @@ Modalities: **text, voice, image, video, documents**.
 | Long-term memory | LangGraph `PostgresStore` (with pgvector index) |
 | Queue / pubsub / cron / cancel | **Redis 8** + **arq** workers |
 | Router model | **TypeSafe Jev** hosted API (`typesafe-sdk`, model `jev-latest`) |
-| Local LLM | **Qwen3.5 9B**, Q6_K GGUF via **Ollama** (not vLLM — must unload on demand) |
+| Local LLM | **Qwen3.5 9B**, Q4_K_M GGUF (Ollama tag `qwen3.5:9b`; no Q6_K tag upstream) via **Ollama** (not vLLM — must unload on demand); model context 262 144, served at 32 768 (`OLLAMA_CONTEXT_LENGTH`) |
 | Cloud LLMs | **OpenAI** and **Anthropic** APIs directly (own API keys) |
 | Coding | **GitHub Copilot CLI** (`copilot`), ACP mode (`--acp`) or headless (`-p`) |
 | Embeddings | Qwen3-Embedding-0.6B (or bge-m3), local |
@@ -66,8 +66,7 @@ Modalities: **text, voice, image, video, documents**.
 
 | Model | VRAM |
 |---|---|
-| Qwen3.5 9B Q6_K | ~8 GB |
-| KV cache, 32k ctx, q8 (`OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`) | ~2–3 GB |
+| Qwen3.5 9B Q4_K_M + vision projector + KV cache, 32k ctx, q8 (`OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`) | 6.3 GB measured (`ollama ps`, 2026-11-18) |
 | Embedding 0.6B | ~1.2 GB |
 | Reranker (fp16, own CUDA torch; stays while GAMING) | 1.2 GB measured incl. CUDA context (2026-11-10) |
 | ASR / OCR / Docling (media-worker, CUDA; stay while GAMING) | measured 2026-11-10 in one process: RapidOCR 1.4 GB (incl. CUDA context), + Docling 1.4 GB, + Whisper 2.0 GB = 4.8 GB. Loaded on first use; only Whisper unloads (`asr.keep_alive_s`). OCR 0.45 s vs 0.9 s CPU per page image; first CUDA OCR after an image rebuild JIT-compiles ~30 s (cached in `/models/cuda-cache`) |
@@ -211,7 +210,7 @@ Idempotency: `dedupe_key` stored in Redis `SET NX` with TTL 24h; duplicates are 
   | Modality | GPU FREE | BUSY / GAMING | Notes |
   |---|---|---|---|
   | voice | faster-whisper large-v3-turbo CUDA fp16 under the GPU semaphore (7.6 s clip in ~1 s) | CPU int8 (4.2 s) | ffmpeg → 16 kHz WAV → numpy (this PyAV build rejects faster-whisper's `metadata_errors`); s2twp; GPU model unloaded after `asr.keep_alive_s` idle (since 2026-11-10 also used while BUSY/GAMING; CPU only if CUDA fails) |
-  | image | RapidOCR + Qwen caption | OCR only, `degraded: true` (re-extracted next time) | EXIF-transposed, re-encoded without EXIF before any model; `image.when_gpu_busy: ocr_only` default; `cloud` = NORMAL files only, cost recorded from LiteLLM |
+  | image | RapidOCR (CUDA) + Qwen caption | OCR only (still CUDA; CPU only if CUDA fails), `degraded: true` (re-extracted next time) | EXIF-transposed, re-encoded without EXIF before any model; `image.when_gpu_busy: ocr_only` default; `cloud` = NORMAL files only, cost recorded from LiteLLM |
   | doc | pdfium text; < 30 chars/page → render + OCR (scans); Docling (CUDA torch, `AUTO` accelerator) for docx/xlsx/pptx and PDFs ≤ 50 pages | same on CPU if CUDA is unavailable | > 20 pages or > 40 000 chars → `large_doc`: indexed into the KB (`upload/…md`) so answers cite it via RAG |
   | video | ffmpeg audio → ASR; scene cuts on a 320-px proxy, up to `video.max_frames` (16) → caption + OCR; timeline `[mm:ss] 🗣 …` / `🖼 …` | CPU, background | audio-only containers become `voice` |
 

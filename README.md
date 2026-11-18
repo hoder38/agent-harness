@@ -20,6 +20,10 @@ agent-scheduler: cron alert watcher (containers, queue age, budget) → LINE pus
    - `TYPESAFE_API_KEY` for the Jev router. Without it, routing falls back to Qwen and then to rules.
    - `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_OWNER_USER_ID`.
 2. `docker compose up -d --build`
+   - `agent-api`, `agent-worker`, `agent-worker-bg`, `agent-scheduler`, `vault-indexer` and `gpu-governor` all run
+     the `agent-harness-api` image. After an API code change, recreate all six, not just api/worker
+     (`docker compose up -d --build agent-api agent-worker agent-worker-bg agent-scheduler vault-indexer gpu-governor`).
+     A stale `vault-indexer` once loaded the embedding model on the CPU for days (old `num_gpu: 0` rule, 2026-11-18).
 3. Pull the local model. The CLI must bypass the proxy to reach its own server:
    ```
    docker compose exec -e OLLAMA_HOST=127.0.0.1:11434 -e NO_PROXY='*' ollama ollama pull qwen3.5:9b

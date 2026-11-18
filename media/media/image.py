@@ -1,5 +1,5 @@
-"""Images: OCR (RapidOCR, CPU, always) + a description (local Qwen vision while the GPU is FREE; optionally a
-cloud model while it is busy, never for PRIVATE files) (§5)."""
+"""Images: OCR (RapidOCR, always; CUDA in every GPU state, CPU if CUDA fails) + a description (local Qwen vision
+while the GPU is FREE; optionally a cloud model while it is busy, never for PRIVATE files) (§5)."""
 import asyncio
 import base64
 import io
