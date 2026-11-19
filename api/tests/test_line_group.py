@@ -63,6 +63,11 @@ def bot(redis, monkeypatch, tmp_path):
     monkeypatch.setattr(lg.line, "reply_messages", reply_messages)
     monkeypatch.setattr(lg.line, "content", content)
     monkeypatch.setattr(lg, "extract_text", extract_text)
+
+    async def jev_tier(text):
+        return "local"
+
+    monkeypatch.setattr(lg, "_jev_tier", jev_tier)
     monkeypatch.setattr(lg, "make_llm", lambda alias, ks, timeout_s=0: llm)
 
     class Bot:
@@ -257,17 +262,29 @@ def test_mention_messages_escape_braces():
     assert m["text"] == "{asker} a {{b}}" and json.dumps(m)
 
 
-async def test_cloud_until_the_groups_daily_cap_then_cpu(redis, bot, monkeypatch):
+async def test_jev_picks_when_gpu_free_cloud_until_the_daily_cap(redis, bot, monkeypatch):
     from langchain_core.messages import AIMessage as A
 
-    assert await lg.pick_model(redis) == "local"
+    tiers = []
+
+    async def jev_tier(text):
+        return tiers.pop(0)
+
+    monkeypatch.setattr(lg, "_jev_tier", jev_tier)
+    tiers[:] = ["local", "cloud_strong"]
+    assert await lg.pick_model(redis, "q") == "local"
+    assert await lg.pick_model(redis, "q") == "cloud_fast"       # cloud_strong is never used
     await redis.set("gpu_state", "BUSY")
-    assert await lg.pick_model(redis) == "cloud_fast"
+    assert await lg.pick_model(redis, "q") == "cloud_fast"       # GPU busy: no Jev call
     bot.llm.script[:] = [A("ok", usage_metadata={"input_tokens": 1_000_000, "output_tokens": 0,
-                                                  "total_tokens": 1_000_000})] * 6
-    for i in range(1, 7):                       # $0.10 each
+                                                  "total_tokens": 1_000_000})] * 5
+    for i in range(1, 6):                                         # $0.10 each
         await bot.send(ev(i, "@bot q", self_mention=True))
     assert float(await redis.get(lg._spend_key())) == pytest.approx(0.5)
-    assert await lg.pick_model(redis) == "local_cpu"
+    assert await lg.pick_model(redis, "q") == "local_cpu"
     await redis.set("gpu_state", "FREE")
-    assert await lg.pick_model(redis) == "local"
+    tiers[:] = ["cloud_fast"]
+    assert await lg.pick_model(redis, "q") == "local" and tiers == ["cloud_fast"]   # over the cap: Jev not asked
+    await redis.delete(lg._spend_key())
+    await redis.set("killswitch", "cloud")
+    assert await lg.pick_model(redis, "q") == "local"

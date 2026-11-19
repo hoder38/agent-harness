@@ -286,7 +286,7 @@ line_group:
   deadline_s: 35               # the reply token lasts about a minute; past this a short "too slow" reply
   max_search_rounds: 2
   answer_tokens: 800
-  cloud_model: cloud_fast      # GPU FREE → local; not FREE → this cloud model while under cloud_usd_daily
+  cloud_model: cloud_fast      # GPU FREE: Jev's tier (cloud_strong → this); not FREE: this. Only under cloud_usd_daily
   cloud_usd_daily: 0.5         # all groups together, per day (UTC, like budgets_usd_daily); then local_cpu
   cpu_answer_tokens: 300       # local_cpu is slow: short answers, at most one search round
   search:

@@ -369,22 +369,38 @@ def _spend_key() -> str:
     return f"lg:spend:{state._today()}"
 
 
-async def pick_model(r) -> str | None:
-    """local while the GPU is FREE; otherwise the cloud model while the groups' shared daily spend is under
-    `cloud_usd_daily` (kill switch off, provider budget left), else local_cpu. Kill switch `all` → None."""
+async def _jev_tier(text: str) -> str:
+    """Jev's tier for the question (redacted; it is a cloud service); `local` when it fails."""
+    from .gates.jev_router import jev_route
+
+    try:
+        res = await jev_route(redact(text)[0], float((config.policy().get("router") or {}).get("jev_timeout_s", 2)))
+        return res.tier
+    except Exception as e:
+        log.info("LINE group Jev routing failed: %s", type(e).__name__)
+        return "local"
+
+
+async def pick_model(r, text: str = "") -> str | None:
+    """GPU FREE: Jev decides local or cloud (cloud_strong → cloud_fast). GPU busy: the cloud model.
+    The cloud is used only while the groups' shared daily spend is under `cloud_usd_daily`, the kill switch is off
+    and the provider budget is left; otherwise local (GPU FREE) or local_cpu. Kill switch `all` → None."""
     ks = await state.get_killswitch(r)
     if ks == "all":
         return None
-    if await state.get_gpu_state(r) == "FREE":
-        return "local"
+    free = await state.get_gpu_state(r) == "FREE"
+    fallback = "local" if free else "local_cpu"
+    if ks != "off":
+        return fallback
     pol = config.policy()
     alias = str(cfg().get("cloud_model", "cloud_fast"))
     provider = (pol.get("providers") or {}).get(alias, "openai")
-    spent = float(await r.get(_spend_key()) or 0)
-    if ks == "off" and spent < _c("cloud_usd_daily", 0.5) \
-            and not (await state.get_budget(r, pol)).exceeded(provider):
-        return alias
-    return "local_cpu"
+    if float(await r.get(_spend_key()) or 0) >= _c("cloud_usd_daily", 0.5) \
+            or (await state.get_budget(r, pol)).exceeded(provider):
+        return fallback
+    if free and await _jev_tier(text) == "local":
+        return "local"
+    return alias
 
 
 async def _wait_media(r, cid: str, sid: str) -> None:
@@ -476,7 +492,7 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
     try:
         async with asyncio.timeout(_c("deadline_s", 35)):
             await _wait_media(r, cid, sid)
-            alias = await pick_model(r)
+            alias = await pick_model(r, cue.get("text") or "")
             if alias is None:
                 text = "現在忙碌中,晚點再問我一次。"
             else:

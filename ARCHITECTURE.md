@@ -168,10 +168,11 @@ The owner's 1:1 LINE chat is unchanged; the owner's messages inside a group are 
   without `@bot` is not a cue. The answer waits up to `media_wait_s` for pictures/voice still being read; the
   quoted entry comes first in the prompt (a quoted picture is also sent as the image), then the timeline as
   `<untrusted>` data, then the question.
-- **Model and tools.** `local` while the GPU is FREE; otherwise `cloud_model` while all groups together have spent
-  less than `cloud_usd_daily` (US$0.50) today (Redis `lg:spend:<day>`, also counted in the provider budget; kill
-  switch off, budget left; the prompt goes through Gate 0 redaction), else `local_cpu` (short answers, one search
-  round; may miss the deadline). Kill switch `all` → a "busy" reply. The only tool is
+- **Model and tools.** GPU FREE: Jev (the redacted question, `router.jev_timeout_s`; failure → local) picks the tier:
+  `local`, or `cloud_model` for cloud_fast/cloud_strong (never cloud_strong). GPU not FREE: `cloud_model`. The
+  cloud is used only while all groups together have spent less than `cloud_usd_daily` (US$0.50) today (Redis `lg:spend:<day>`, also counted in the provider budget; kill
+  switch off, budget left; the prompt goes through Gate 0 redaction), else `local` (GPU FREE) or `local_cpu` (short
+  answers, one search round; may miss the deadline). Kill switch `all` → a "busy" reply. The only tool is
   `web_search` (query redacted), at most `max_search_rounds`; it uses Brave until this month's Brave count (all
   callers) reaches `search.brave_max_month` (500), then SearXNG only (never Tavily/SerpApi).
 - **Reply.** Reply token only, never push or Telegram. textV2 with `{asker}` @mentioning the asker (when LINE gives
