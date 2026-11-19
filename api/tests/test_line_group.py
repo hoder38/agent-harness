@@ -6,6 +6,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from app import line_group as lg
+from app.models import RouterResult
 from app.routes import line as line_route
 
 GID = "Cgroup1"
@@ -64,10 +65,14 @@ def bot(redis, monkeypatch, tmp_path):
     monkeypatch.setattr(lg.line, "content", content)
     monkeypatch.setattr(lg, "extract_text", extract_text)
 
-    async def jev_tier(text):
-        return "local"
+    routed = []
+    route_out = {"tier": "local", "task_type": "chitchat", "needs_web": 0.0}
 
-    monkeypatch.setattr(lg, "_jev_tier", jev_tier)
+    async def route(r, text):
+        routed.append(text)
+        return RouterResult(intent="chat", intent_confidence=1.0, source="jev", **route_out)
+
+    monkeypatch.setattr(lg, "route", route)
     monkeypatch.setattr(lg, "make_llm", lambda alias, ks, timeout_s=0: llm)
 
     class Bot:
@@ -75,6 +80,7 @@ def bot(redis, monkeypatch, tmp_path):
 
     b = Bot()
     b.replies, b.extracted, b.llm, b.tmp = replies, extracted, llm, tmp_path
+    b.routed, b.route_out = routed, route_out
 
     async def send(e):
         await line_route.handle_event(e, None, object())
@@ -106,22 +112,20 @@ async def test_only_at_bot_is_a_cue_and_reply_mentions_and_quotes(redis, bot):
     assert es[-1]["type"] == "bot" and es[-1]["text"] == "答案" and es[-1]["id"] == "B10"
 
 
-async def test_owner_one_to_one_flow_is_untouched_but_owner_in_a_group_is_not_the_owner_agent(redis, bot,
-                                                                                                monkeypatch):
+async def test_owner_one_to_one_chat_is_off_and_owner_in_a_group_is_a_member(redis, bot, monkeypatch):
     submitted = []
 
     async def submit(job, enqueue, delivery=None):
         submitted.append(job.thread_id)
-        raise RuntimeError("stop")   # only the routing matters here
 
     monkeypatch.setattr(line_route.pipeline, "submit", submit)
     e = ev(9, "hi", uid="Uowner")
     e["source"] = {"type": "user", "userId": "Uowner"}
-    with pytest.raises(RuntimeError):
-        await line_route.handle_event(e, None)
-    assert submitted == ["line:Uowner:2"] and await redis.hget(lg._meta_key(GID), "sid") is None
+    await line_route.handle_event(e, None)
+    assert submitted == [] and await redis.hget(lg._meta_key(GID), "sid") is None
     await bot.send(ev(10, "@bot hi", uid="Uowner", self_mention=True))
-    assert submitted == ["line:Uowner:2"] and bot.replies[0][0] == "R10"
+    assert submitted == [] and bot.replies[0][0] == "R10"
+    assert bot.routed == ["hi"]          # the router gets the question without the @bot mention
 
 
 async def test_session_resets_only_after_idle_hour_and_a_day_since_last_reset(redis, bot):
@@ -219,11 +223,33 @@ async def test_search_only_and_no_owner_memory_or_notes(redis, bot, monkeypatch)
         return {"hits": [{"title": "T", "url": "https://x.tw", "snippet": "S"}], "error": None}
 
     monkeypatch.setattr(search_backend, "run_search", run_search)
-    bot.llm.script[:] = [AIMessage("", tool_calls=[{"name": "web_search", "args": {"query": "台北天氣"},
+    bot.route_out.update(task_type="lookup", needs_web=0.9)
+    bot.llm.script[:] = [AIMessage("", tool_calls=[{"name": "web_search", "args": {"query": "台北 明天 天氣"},
                                                      "id": "c1"}]), AIMessage("晴天 https://x.tw")]
     await bot.send(ev(1, "@bot 台北天氣", self_mention=True))
-    assert calls == [{"providers": ("brave",), "soft_caps": {"brave": 500}}]
+    assert calls == [{"providers": ("brave",), "soft_caps": {"brave": 500}}] * 2
     assert "晴天" in bot.replies[0][1][0]["text"]
+    first = bot.llm.seen[0]
+    assert first[2].tool_calls[0]["args"] == {"query": "台北天氣"} and "https://x.tw" in first[3].content
+
+
+async def test_search_follows_the_chat_rule(redis, bot, monkeypatch):
+    from app import config
+
+    real = config.policy
+    g = real().get("grounding") or {}
+    cases = [("chitchat", 0.9, "none"), ("lookup", 0.1, "none"), ("lookup", 0.9, "force")]
+    for task, web, want in cases:
+        rr = RouterResult(intent="chat", intent_confidence=1.0, tier="local", source="jev", task_type=task,
+                          needs_web=web)
+        assert lg.search_mode(rr) == (want if g.get("always_search", True) or want == "none" else "tools")
+    monkeypatch.setattr(config, "policy", lambda: {**real(), "grounding": {**g, "always_search": False}})
+    rr = RouterResult(intent="chat", intent_confidence=1.0, tier="local", source="jev", needs_web=0.9)
+    assert lg.search_mode(rr) == "tools"
+    bot.route_out.update(task_type="chitchat", needs_web=0.9)
+    bot.llm.script[:] = [AIMessage("你好")]
+    await bot.send(ev(1, "@bot 你好", self_mention=True))
+    assert len(bot.llm.seen) == 1 and bot.replies[0][1][0]["text"] == "{asker} 你好"
 
 
 async def test_brave_soft_cap_switches_to_searxng(redis, monkeypatch):
@@ -262,29 +288,21 @@ def test_mention_messages_escape_braces():
     assert m["text"] == "{asker} a {{b}}" and json.dumps(m)
 
 
-async def test_jev_picks_when_gpu_free_cloud_until_the_daily_cap(redis, bot, monkeypatch):
+async def test_router_tier_when_gpu_free_cloud_until_the_daily_cap(redis, bot, monkeypatch):
     from langchain_core.messages import AIMessage as A
 
-    tiers = []
-
-    async def jev_tier(text):
-        return tiers.pop(0)
-
-    monkeypatch.setattr(lg, "_jev_tier", jev_tier)
-    tiers[:] = ["local", "cloud_strong"]
-    assert await lg.pick_model(redis, "q") == "local"
-    assert await lg.pick_model(redis, "q") == "cloud_fast"       # cloud_strong is never used
+    assert await lg.pick_model(redis, "local") == "local"
+    assert await lg.pick_model(redis, "cloud_strong") == "cloud_fast"       # cloud_strong is never used
     await redis.set("gpu_state", "BUSY")
-    assert await lg.pick_model(redis, "q") == "cloud_fast"       # GPU busy: no Jev call
+    assert await lg.pick_model(redis, "local") == "cloud_fast"              # GPU busy: the cloud model
     bot.llm.script[:] = [A("ok", usage_metadata={"input_tokens": 1_000_000, "output_tokens": 0,
                                                   "total_tokens": 1_000_000})] * 5
     for i in range(1, 6):                                         # $0.10 each
         await bot.send(ev(i, "@bot q", self_mention=True))
     assert float(await redis.get(lg._spend_key())) == pytest.approx(0.5)
-    assert await lg.pick_model(redis, "q") == "local_cpu"
+    assert await lg.pick_model(redis, "cloud_fast") == "local_cpu"
     await redis.set("gpu_state", "FREE")
-    tiers[:] = ["cloud_fast"]
-    assert await lg.pick_model(redis, "q") == "local" and tiers == ["cloud_fast"]   # over the cap: Jev not asked
+    assert await lg.pick_model(redis, "cloud_fast") == "local"              # over the cap
     await redis.delete(lg._spend_key())
     await redis.set("killswitch", "cloud")
-    assert await lg.pick_model(redis, "q") == "local"
+    assert await lg.pick_model(redis, "cloud_fast") == "local"

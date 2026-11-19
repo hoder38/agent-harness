@@ -94,7 +94,7 @@ def test_line_signature():
     assert not verify_signature(body, None, "line-secret")
 
 
-async def test_line_owner_only_and_dedupe(redis, enq, monkeypatch):
+async def test_line_owner_only_and_dedupe(redis, enq, monkeypatch, line_owner_chat):
     from app.routes import line as line_route
 
     replies = []

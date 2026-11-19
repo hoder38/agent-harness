@@ -24,7 +24,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 
 from . import config, media, state
@@ -206,6 +206,16 @@ async def _name(r, source_type: str, cid: str, uid: str | None) -> str:
     return name
 
 
+def question(msg: dict[str, Any]) -> str:
+    """The text without the @bot mention(s)."""
+    text = msg.get("text") or ""
+    for m in sorted(((msg.get("mention") or {}).get("mentionees") or []), key=lambda m: -int(m.get("index", 0))):
+        if m.get("isSelf"):
+            i, n = int(m.get("index", 0)), int(m.get("length", 0))
+            text = text[:i] + text[i + n:]
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def is_cue(msg: dict[str, Any]) -> bool:
     return msg.get("type") == "text" and any(
         m.get("isSelf") for m in ((msg.get("mention") or {}).get("mentionees") or []))
@@ -263,6 +273,8 @@ async def handle(ev: dict[str, Any], arq: Any = None) -> None:
     e: dict[str, Any] = {"id": str(msg.get("id")), "uid": uid, "name": await _name(r, stype, cid, uid), "ts": now}
     if mtype == "text":
         e.update(type="text", text=msg.get("text", ""))
+        if is_cue(msg):
+            e["q"] = question(msg)
         if msg.get("quotedMessageId"):
             e["quoted"] = str(msg["quotedMessageId"])
         if is_cue(msg):
@@ -299,7 +311,7 @@ async def _edited(r, ev: dict[str, Any], stype: str, cid: str) -> None:
     if e is None:
         return
     cue = is_cue(msg) and not e.get("answered")
-    e.update(text=msg.get("text", ""), edited=True, **({"answered": True} if cue else {}))
+    e.update(text=msg.get("text", ""), edited=True, **({"answered": True, "q": question(msg)} if cue else {}))
     await put_entry(r, cid, sid, e, new=False)
     if cue:
         _spawn(answer(cid, sid, e, ev.get("replyToken"), msg.get("quoteToken"), stype))
@@ -369,20 +381,27 @@ def _spend_key() -> str:
     return f"lg:spend:{state._today()}"
 
 
-async def _jev_tier(text: str) -> str:
-    """Jev's tier for the question (redacted; it is a cloud service); `local` when it fails."""
-    from .gates.jev_router import jev_route
+async def route(r, text: str):
+    """The same router as the owner's chat (§6): Jev with the same questions, then Qwen / cloud_fast, then rules.
+    Group text is never PRIVATE; Jev and cloud_fast get the Gate 0-redacted text."""
+    from .gates.jev_router import route as router_route
 
-    try:
-        res = await jev_route(redact(text)[0], float((config.policy().get("router") or {}).get("jev_timeout_s", 2)))
-        return res.tier
-    except Exception as e:
-        log.info("LINE group Jev routing failed: %s", type(e).__name__)
-        return "local"
+    return await router_route(text=text, redacted_text=redact(text)[0], private=False,
+                              gpu_state=await state.get_gpu_state(r), killswitch=await state.get_killswitch(r),
+                              policy=config.policy())
 
 
-async def pick_model(r, text: str = "") -> str | None:
-    """GPU FREE: Jev decides local or cloud (cloud_strong → cloud_fast). GPU busy: the cloud model.
+def search_mode(rr) -> str:
+    """As the owner's chat (grounding): with always_search every question is searched except
+    search_skip_task_types and needs_web below web_threshold ("none"); without it the model decides ("tools")."""
+    g = config.policy().get("grounding") or {}
+    if rr.task_type in (g.get("search_skip_task_types") or []) or rr.needs_web < float(g.get("web_threshold", 0.2)):
+        return "none"
+    return "force" if g.get("always_search", True) else "tools"
+
+
+async def pick_model(r, tier: str = "local") -> str | None:
+    """GPU FREE: the router's tier (cloud_strong → cloud_fast). GPU busy: the cloud model.
     The cloud is used only while the groups' shared daily spend is under `cloud_usd_daily`, the kill switch is off
     and the provider budget is left; otherwise local (GPU FREE) or local_cpu. Kill switch `all` → None."""
     ks = await state.get_killswitch(r)
@@ -398,7 +417,7 @@ async def pick_model(r, text: str = "") -> str | None:
     if float(await r.get(_spend_key()) or 0) >= _c("cloud_usd_daily", 0.5) \
             or (await state.get_budget(r, pol)).exceeded(provider):
         return fallback
-    if free and await _jev_tier(text) == "local":
+    if free and tier == "local":
         return "local"
     return alias
 
@@ -450,8 +469,9 @@ async def _account(r, alias: str, usage: dict[str, int]) -> None:
             await send_alert(key, msg)
 
 
-async def run_llm(r, alias: str, messages: list) -> str:
-    """Tool loop with web_search as the only tool; the last round has no tools so it must answer."""
+async def run_llm(r, alias: str, messages: list, search: str = "tools", query: str = "") -> str:
+    """Tool loop with web_search as the only tool; the last round has no tools so it must answer.
+    search: force (search `query` first, the model may search again) | tools (the model decides) | none."""
     ks = await state.get_killswitch(r)
     llm = make_llm(alias, ks, timeout_s=_c("deadline_s", 35))
     kw: dict[str, Any] = {"max_tokens": int(_c("cpu_answer_tokens" if alias == "local_cpu" else "answer_tokens",
@@ -464,6 +484,13 @@ async def run_llm(r, alias: str, messages: list) -> str:
         messages = [SystemMessage(msgs0[0].content + "你在 CPU 上執行:回答要非常簡短。"), *msgs0[1:]]
     usage = {"input": 0, "output": 0}
     msgs = list(messages)
+    if search == "none":
+        rounds = 0
+    elif search == "force" and query.strip():
+        call = {"name": "web_search", "args": {"query": query.strip()[:200]}, "id": "pre"}
+        msgs += [AIMessage("", tool_calls=[call]),
+                 ToolMessage(content=await web_search.ainvoke(call["args"]), tool_call_id="pre")]
+        rounds = max(0, rounds - 1)
     try:
         for i in range(rounds + 1):
             model = llm.bind_tools([web_search]).bind(**kw) if i < rounds else llm.bind(**kw)
@@ -492,7 +519,11 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
     try:
         async with asyncio.timeout(_c("deadline_s", 35)):
             await _wait_media(r, cid, sid)
-            alias = await pick_model(r, cue.get("text") or "")
+            q = cue.get("q") or cue.get("text") or ""
+            alias = None
+            if await state.get_killswitch(r) != "all":
+                rr = await route(r, q)
+                alias = await pick_model(r, rr.tier)
             if alias is None:
                 text = "現在忙碌中,晚點再問我一次。"
             else:
@@ -501,10 +532,11 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
                 msgs = await build_prompt(r, cid, sid, cue, cloud=alias not in LOCAL_MODELS)
                 if sem:
                     async with sem:
-                        text = await run_llm(r, alias, msgs)
+                        text = await run_llm(r, alias, msgs, search_mode(rr), q)
                 else:
-                    text = await run_llm(r, alias, msgs)
-                log.info("LINE group %s answered by %s", cid[-6:], alias)
+                    text = await run_llm(r, alias, msgs, search_mode(rr), q)
+                log.info("LINE group %s answered by %s (router %s, search %s)", cid[-6:], alias, rr.source,
+                         search_mode(rr))
     except (TimeoutError, asyncio.TimeoutError):
         text = "想太久了,請再問一次。"
         log.info("LINE group %s: answer missed the deadline", cid[-6:])

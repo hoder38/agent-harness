@@ -82,6 +82,15 @@ def all_features_on(monkeypatch):
 
 
 @pytest.fixture
+def line_owner_chat(monkeypatch):
+    """The owner's 1:1 LINE chat is off in the live policy; the tests of that (dormant) path switch it on."""
+    from app import config
+
+    real = config.policy
+    monkeypatch.setattr(config, "policy", lambda: {**real(), "line_owner_chat": True})
+
+
+@pytest.fixture
 def policy():
     """Real policy, with RAG/memory off so graph tests never reach Postgres/Ollama (tests inject kb/recall), and
     grounding.always_search off so graphs without a stubbed `search` never reach the real web search."""

@@ -138,7 +138,7 @@ class Job(BaseModel):
 | Channel | Endpoint | Auth | Notes |
 |---|---|---|---|
 | nodeReact | `POST /api/agent/threads/{id}/runs` (SSE stream), `GET /api/agent/threads/{id}`, `POST /api/agent/runs/{id}/resume`, `POST /api/agent/runs/{id}/cancel`, `PUT /api/agent/runs/{id}/feedback`, `/api/agent/todos` CRUD, `/api/agent/inbox`, `POST /api/agent/uploads` | Short-lived JWT issued by nodeReact (see §4a) | Complex chat, todos, approvals, uploads |
-| LINE | `POST /line/webhook` | Verify `X-Line-Signature`; allowlist owner LINE userId | Reply quickly with reply token; long jobs reply later via push API. Never send PRIVATE content to LINE. **VERIFY** current reply-token expiry and content-download retention. |
+| LINE | `POST /line/webhook` | Verify `X-Line-Signature`; allowlist owner LINE userId | **Off since 2026-11-19** (`line_owner_chat: false`). Reply quickly with reply token; long jobs reply later via push API. Never send PRIVATE content to LINE. **VERIFY** current reply-token expiry and content-download retention. |
 | LINE group/room | same webhook, `source.type` group or room | Signature; the owner must be a member (else the bot leaves) | Separate group bot (§4b), not the owner's agent |
 | Cron | arq cron `schedules_cron` reads the `schedules` table every minute (Asia/Taipei) | internal | morning brief, nightly eval, owner prompts (§19) |
 | Events | `POST /events/{source}` | per-source HMAC (`X-Hub-Signature-256`) | GitHub webhook etc. → Inbox item only, never an agent run (§19) |
@@ -146,8 +146,9 @@ class Job(BaseModel):
 
 ### 4b. LINE group bot (implemented 2026-11-18, `app/line_group.py`)
 A small assistant for LINE groups and rooms, separate from the owner's agent: it never calls `pipeline.submit`, so
-no Gate 0 job, router, decision log, Postgres, history summary, memory or notes, and nothing appears on the web.
-The owner's 1:1 LINE chat is unchanged; the owner's messages inside a group are group messages.
+no pipeline job, decision log, Postgres, history summary, memory or notes, and nothing appears on the web. The
+owner's messages inside a group are group messages. The owner's 1:1 LINE chat is off since 2026-11-19
+(`line_owner_chat: false`: 1:1 events are ignored; notices go to Telegram).
 - **Access.** `line_group.allow: owner_member` checks the owner's membership with the group/room member-profile API
   (cached 1 h, 5 min when not a member); other chats are left (`POST /v2/bot/{group|room}/{id}/leave`).
   `allowed_groups` always pass. "Allow bot to join group chats" must be on in the LINE console.
@@ -168,9 +169,14 @@ The owner's 1:1 LINE chat is unchanged; the owner's messages inside a group are 
   without `@bot` is not a cue. The answer waits up to `media_wait_s` for pictures/voice still being read; the
   quoted entry comes first in the prompt (a quoted picture is also sent as the image), then the timeline as
   `<untrusted>` data, then the question.
-- **Model and tools.** GPU FREE: Jev (the redacted question, `router.jev_timeout_s`; failure → local) picks the tier:
-  `local`, or `cloud_model` for cloud_fast/cloud_strong (never cloud_strong). GPU not FREE: `cloud_model`. The
-  cloud is used only while all groups together have spent less than `cloud_usd_daily` (US$0.50) today (Redis `lg:spend:<day>`, also counted in the provider budget; kill
+- **Router.** The question (text without the `@bot` mention) goes through the chat's router `gates.jev_router.route`
+  (§6): Jev with the same questions on the redacted text, then Qwen (or cloud_fast while GAMING), then rules.
+- **Search.** As the chat (`grounding`): with `always_search` every question is searched first (the question as the
+  query; the model may search once more) unless its task type is in `search_skip_task_types` or `needs_web` <
+  `web_threshold`, which get no search tool at all.
+- **Model and tools.** GPU FREE: the router's tier: `local`, or `cloud_model` for cloud_fast/cloud_strong (never
+  cloud_strong). GPU not FREE: `cloud_model`. The cloud is used only while all groups together have spent less than
+  `cloud_usd_daily` (US$0.50) today (Redis `lg:spend:<day>`, also counted in the provider budget; kill
   switch off, budget left; the prompt goes through Gate 0 redaction), else `local` (GPU FREE) or `local_cpu` (short
   answers, one search round; may miss the deadline). Kill switch `all` → a "busy" reply. The only tool is
   `web_search` (query redacted), at most `max_search_rounds`; it uses Brave until this month's Brave count (all

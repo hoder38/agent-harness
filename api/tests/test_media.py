@@ -229,7 +229,7 @@ async def _upload_flow(c, arq, pool):
 
 
 # ---------------------------------------------------------------- LINE
-async def test_line_video_is_stored_acked_and_deduped(redis, monkeypatch):
+async def test_line_video_is_stored_acked_and_deduped(redis, monkeypatch, line_owner_chat):
     from app.routes import line as line_route
 
     replies, stored = [], []
@@ -268,7 +268,7 @@ async def test_line_video_is_stored_acked_and_deduped(redis, monkeypatch):
     assert replies[-1].startswith("無法下載這個檔案") and len(arq.jobs) == 1
 
 
-async def test_line_text_after_a_photo_is_its_question(redis, monkeypatch):
+async def test_line_text_after_a_photo_is_its_question(redis, monkeypatch, line_owner_chat):
     from app.jobs import media_jobs
     from app.routes import line as line_route
 

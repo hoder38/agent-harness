@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 
-from .. import line_group, media, pipeline, state
+from .. import config, line_group, media, pipeline, state
 from ..channels import line
 from ..models import Job
 from ..settings import get_settings
@@ -20,6 +20,9 @@ router = APIRouter()
 async def handle_event(ev: dict[str, Any], enqueue: pipeline.Enqueue, arq: Any = None) -> None:
     if (ev.get("source") or {}).get("type") in ("group", "room"):
         await line_group.handle(ev, arq)
+        return
+    if not config.policy().get("line_owner_chat", False):
+        log.info("LINE 1:1 chat is off (policy line_owner_chat); event ignored")
         return
     s = get_settings()
     user_id = (ev.get("source") or {}).get("userId")

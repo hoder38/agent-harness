@@ -268,9 +268,14 @@ media:
     docling_max_pages: 50             # longer PDFs use plain page text (fast)
     scanned_chars_per_page: 30        # below this a PDF counts as scanned → RapidOCR
     ocr_max_pages: 30
+# The owner's 1:1 LINE chat with the agent (§4). Off since 2026-11-19: use the web; notices go to Telegram
+# (channels/notify.py; LINE push only when Telegram is not configured). Groups are not affected.
+line_owner_chat: false
+
 # LINE groups/rooms (§4b): app/line_group.py. Not the owner's agent: no memory, notes, knowledge base, history
 # summary, Postgres or web page; web search is the only tool; reply token only (never push); answers only when
-# @mentioned. Pictures (OCR + caption) and voice (transcript) are read by the media-worker as they arrive.
+# @mentioned. The question goes through the same router as the chat (Jev → Qwen/cloud_fast → rules) and is
+# searched by the chat's rule (grounding.always_search / search_skip_task_types / web_threshold). Pictures (OCR + caption) and voice (transcript) are read by the media-worker as they arrive.
 line_group:
   enabled: true
   allow: owner_member          # owner_member: only groups/rooms the owner is in (others: the bot leaves) | any
@@ -284,9 +289,9 @@ line_group:
   extract_timeout_s: 120
   media_wait_s: 15             # a cue waits this long for pictures/voice still being read
   deadline_s: 35               # the reply token lasts about a minute; past this a short "too slow" reply
-  max_search_rounds: 2
+  max_search_rounds: 2         # including the search every non-skipped question gets first
   answer_tokens: 800
-  cloud_model: cloud_fast      # GPU FREE: Jev's tier (cloud_strong → this); not FREE: this. Only under cloud_usd_daily
+  cloud_model: cloud_fast      # GPU FREE: the router's tier (cloud_strong → this); not FREE: this. Only under cloud_usd_daily
   cloud_usd_daily: 0.5         # all groups together, per day (UTC, like budgets_usd_daily); then local_cpu
   cpu_answer_tokens: 300       # local_cpu is slow: short answers, at most one search round
   search:
