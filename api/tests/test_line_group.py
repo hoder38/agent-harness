@@ -25,9 +25,10 @@ def ev(mid, text=None, *, uid="Ualice", ts=T0, etype="message", mtype="text", se
 
 class FakeLLM:
     def __init__(self, script):
-        self.script, self.seen = list(script), []
+        self.script, self.seen, self.tools = list(script), [], set()
 
     def bind_tools(self, tools, **kw):
+        self.tools |= {t.name for t in tools}
         return self
 
     def bind(self, **kw):
@@ -250,6 +251,64 @@ async def test_search_follows_the_chat_rule(redis, bot, monkeypatch):
     bot.llm.script[:] = [AIMessage("你好")]
     await bot.send(ev(1, "@bot 你好", self_mention=True))
     assert len(bot.llm.seen) == 1 and bot.replies[0][1][0]["text"] == "{asker} 你好"
+
+
+async def test_never_reads_or_writes_owner_memory_notes_kb_or_history(redis, bot, monkeypatch):
+    """A whole session (text, sticker, picture, voice, edit, unsend, a searched cue, a chitchat cue) touches none
+    of the owner's memory (recall, extraction, writes), notes, knowledge base, history or pipeline."""
+    from app import history, memory, pipeline, vault_writer
+    from app.graphs import grounded
+    from app.jobs import memory_jobs
+    from app.rag import indexer
+    from app.rag import store as kb_store
+    from app.tools import knowledge, search_backend, vault
+
+    touched = []
+
+    def guard(mod, name):
+        assert hasattr(mod, name), f"{mod.__name__}.{name} is gone: update this test"
+
+        def boom(*a, **kw):
+            touched.append(f"{mod.__name__}.{name}")
+            raise AssertionError("owner data touched")
+
+        monkeypatch.setattr(mod, name, boom)
+
+    for mod, names in ((memory, ("recall", "search", "get", "remember", "update", "forget", "apply_ops",
+                                 "extract", "summarize_episode", "get_store")),
+                       (memory_jobs, ("after_turn", "extract_memory", "summarize_episode")),
+                       (grounded, ("recall_memories", "kb_search")),
+                       (kb_store, ("search", "upsert_document")), (indexer, ("add_upload",)),
+                       (vault, ("read_tools", "write_tools")), (knowledge, ("kb_tools",)),
+                       (vault_writer, ("atomic_write",)),
+                       (history, ("load", "save", "after_turn")), (pipeline, ("submit",))):
+        for n in names:
+            guard(mod, n)
+
+    async def run_search(q, params, **kw):
+        return {"hits": [{"title": "T", "url": "https://x.tw", "snippet": "S"}], "error": None}
+
+    monkeypatch.setattr(search_backend, "run_search", run_search)
+    await bot.send(ev(1, "我叫小明,記住我喜歡拉麵"))
+    await bot.send(ev(2, mtype="sticker", keywords=["happy"]))
+    await bot.send(ev(3, mtype="image"))
+    await bot.send(ev(4, mtype="audio"))
+    await bot.send(ev(5, "錯字", uid="Ubob"))
+    await bot.send(ev(5, "改過", uid="Ubob", etype="messageEdited"))
+    await bot.send({"type": "unsend", "webhookEventId": "Wu", "timestamp": int(T0 * 1000),
+                    "source": {"type": "group", "groupId": GID, "userId": "Ubob"}, "unsend": {"messageId": "5"}})
+    bot.route_out.update(task_type="lookup", needs_web=0.9)
+    bot.llm.script[:] = [AIMessage("拉麵店 https://x.tw")]
+    await bot.send(ev(6, "@bot 附近拉麵", self_mention=True))
+    bot.route_out.update(task_type="chitchat", needs_web=0.0)
+    bot.llm.script[:] = [AIMessage("嗨")]
+    await bot.send(ev(7, "@bot 你記得我叫什麼嗎", self_mention=True))
+    assert touched == [] and len(bot.replies) == 2
+    assert bot.llm.tools == {"web_search"}
+    keys = sorted(k.decode() if isinstance(k, bytes) else k for k in await redis.keys("*"))
+    assert all(k.startswith(("lg:", "dedupe:lg:", "search:")) for k in keys), keys
+    files = [p for p in bot.tmp.rglob("*") if p.is_file()]
+    assert files and all("line-group" in p.parts for p in files)
 
 
 async def test_brave_soft_cap_switches_to_searxng(redis, monkeypatch):
