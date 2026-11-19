@@ -66,9 +66,10 @@ def tools_for(route: str, *, private: bool = False) -> list:
             tools += read_tools(private=private)
     # Web tools send text off the machine, so PRIVATE threads never get them.
     if route in WEB_ROUTES and not private:
+        from .search_backend import available
         from .web import fetch_page, web_search
 
-        if get_settings().brave_api_key:
+        if available():
             tools.append(web_search)
         tools.append(fetch_page)
     return tools

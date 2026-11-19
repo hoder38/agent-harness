@@ -72,7 +72,8 @@ DEFAULTS = {
 class Web:
     """Fake search_web / fetch_source. pages: url -> excerpt text (or dict with extra fields)."""
 
-    def __init__(self, hits=None, pages=None):
+    def __init__(self, hits=None, pages=None, provider=None):
+        self.provider = provider
         self.hits = hits or {}          # query substring -> list of urls
         self.pages = pages or {}
         self.searches, self.fetches = [], []
@@ -80,7 +81,7 @@ class Web:
     async def search(self, query, *, count=5, freshness=None, ledger_key):
         self.searches.append(query)
         urls = next((u for k, u in self.hits.items() if k in query), [])
-        return {"query": query, "error": None, "cached": False, "ledger": False,
+        return {"query": query, "error": None, "cached": False, "ledger": False, "provider": self.provider,
                 "hits": [{"url": u, "title": f"T {u}", "snippet": "s", "domain": auth.domain_of(u), "age": None}
                          for u in urls]}
 
@@ -553,6 +554,18 @@ async def test_snippet_models_answer_from_search_snippets_and_local_still_reads_
             assert "T https://openai.com/a\ns" in prompt and "PAGE" not in prompt
         else:
             assert web.fetches == urls[:2] and "PAGE https://openai.com/a" in prompt
+
+
+async def test_cloud_model_reads_full_pages_when_searxng_answered(make, policy):
+    pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "always_search": True,
+                                   "snippet_models": ["cloud_fast"], "snippet_pages": 2},
+           "tool_limits": {"web_search": 3, "fetch_page": 4}}
+    urls = ["https://openai.com/a", "https://openai.com/b", "https://openai.com/c"]
+    web = Web(hits={"openai": urls}, pages={u: "PAGE " + u for u in urls}, provider="searxng")
+    g, llm, _ = make({"plan_search": {"queries": [{"query": "openai price"}]}, "compose": "x"}, web, pol=pol)
+    await run(g, inp("OpenAI API 多少錢", model="cloud_fast", needs_web=0.9))
+    prompt = next(m for t, m in llm.seen if t == "compose")[-1].content
+    assert web.fetches == urls[:2] and "PAGE https://openai.com/a" in prompt
 
 
 async def test_top_search_hits_are_listed_under_the_answer(make, policy):

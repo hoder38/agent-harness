@@ -70,7 +70,7 @@ SSE event types: `decision`, `token`, `reset`, `tool`, `status`, `attachment`, `
 - `/remember <fact>` saves a long-term memory (private if the thread or the fact is private).
 
 **Web tools** (chat/assistant routes; never on PRIVATE threads)
-- `web_search` uses the Brave Search API and needs `BRAVE_API_KEY`; without the key it is not offered.
+- `web_search` tries Brave (`BRAVE_API_KEY`), Tavily (`TAVILY_API_KEY`), SerpApi/Google (`SERPAPI_API_KEY`) in that order, each until its monthly cap in `search.providers` (800 / 900 / 250 calls per calendar month, Asia/Taipei; counters restart on the 1st), then the local SearXNG service (Google + DuckDuckGo + Bing + Yahoo through the egress allowlist). Errors, timeouts and rate limits also move on to the next provider; quota answers pause that provider for an hour. Providers without a key are skipped; with no key and no `SEARXNG_URL` the tool is not offered. When SearXNG answered, cloud chat reads full pages instead of snippets. Identical searches are answered from a 4 h cache (`search.cache_ttl_s`). Page text is extracted with Trafilatura.
 - `fetch_page` can read any public URL through squid port 4751. Private, LAN, docker and metadata IPs are blocked on both ports. Port 4750 still enforces the allowlist.
 - Fetched content is wrapped in `<untrusted>` tags, capped at 2 MB download and 8000 chars of text.
 

@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     jev_model: str = "jev-latest"
 
     brave_api_key: str = ""
+    tavily_api_key: str = ""                         # 2nd search provider (search.providers in policy.yaml)
+    serpapi_api_key: str = ""                        # 3rd search provider (Google via SerpApi)
+    searxng_url: str = ""                            # backup search (JSON API, reached without the proxy); empty = off
     fetch_proxy: str = "http://egress-proxy:4751"   # open-egress squid port (private IPs blocked) for fetch_page
     browser_url: str = "http://browser:3000"         # §12b headless Chromium renderer (read-only fallback)
 

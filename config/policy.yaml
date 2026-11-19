@@ -75,6 +75,18 @@ tool_limits:
   web_search: 3   # 2026-11-10 back on: Jev needs_web gate, parallel search/fetch
   fetch_page: 4
 
+# Web search backends (api/app/tools/search_backend.py), tried in order: Brave -> Tavily -> SerpApi (Google) -> SearXNG.
+# Each API is used until its monthly_limit calls this calendar month (Asia/Taipei; counters restart on the 1st), then
+# the next one. Errors, timeouts and rate limits also move on to the next. SearXNG has no cap but its engines get
+# IP-blocked, so it is the last resort.
+search:
+  providers:
+    brave:   { monthly_limit: 800, timeout_s: 6 }    # free plan 1000/month
+    tavily:  { monthly_limit: 900, timeout_s: 8 }    # free plan 1000/month
+    serpapi: { monthly_limit: 250, timeout_s: 10 }   # free plan 250/month, only successful searches count
+  searxng_timeout_s: 8      # client timeout; the engines themselves are cut at 3 s in config/searxng/settings.yml
+  cache_ttl_s: 14400        # results shared across turns for 4 h (same normalised query); hits cost no API call
+
 # Grounded answering (§12a): clarify → verify claims → cite. enabled=false falls back to the ReAct graph.
 grounding:
   enabled: true

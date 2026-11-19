@@ -813,7 +813,7 @@ def build_grounded_graph(
                 unavailable = True
                 continue  # nothing was sent: no charge
             budget["search_used"] += 1
-            budget["usd"] = round(budget["usd"] + brave_usd, 6)
+            budget["usd"] = round(budget["usd"] + (brave_usd if res.get("provider") == "brave" else 0.0), 6)
             tried.update(q["claims"])
             for h in res.get("hits") or []:
                 cand = cands.setdefault(h["url"], {**h, "for_claims": [], "fetched": False})
@@ -1315,7 +1315,7 @@ def build_grounded_graph(
             if err == "web search is not configured" or err.startswith("query contains"):
                 continue
             budget["search_used"] += 1
-            budget["usd"] = round(budget["usd"] + brave_usd, 6)
+            budget["usd"] = round(budget["usd"] + (brave_usd if res.get("provider") == "brave" else 0.0), 6)
             searched.append(src.normalize(text))
             for h in res.get("hits") or []:
                 hits.setdefault(h["url"], h)
@@ -1330,7 +1330,9 @@ def build_grounded_graph(
         sources: dict[str, dict] = dict(kb_sources)
         todo = [(h, tier, reason) for *_, h, tier, reason in ranked]
         fetched: list[tuple[dict, str, str, dict]] = []
-        if s.get("model", "local") in snippet_models:
+        # SearXNG snippets are short or empty, so a cloud model reads full pages when it answered any query.
+        thin = any(r.get("provider") == "searxng" for r in results)
+        if s.get("model", "local") in snippet_models and not thin:
             # Cloud chat answers from the search snippets; no page is fetched.
             for h, tier, reason in todo[:snippet_pages]:
                 text = "\n".join(x for x in (h.get("title"), h.get("age"), h.get("snippet")) if x)

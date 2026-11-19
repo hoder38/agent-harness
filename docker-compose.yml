@@ -13,8 +13,8 @@ x-proxy-env: &proxy-env
   HTTPS_PROXY: http://egress-proxy:4750
   http_proxy: http://egress-proxy:4750
   https_proxy: http://egress-proxy:4750
-  NO_PROXY: litellm,ollama,sandbox-manager,agent-postgres,agent-redis,phoenix,socket-proxy-ro,egress-proxy,browser,reranker,localhost,127.0.0.1,0.0.0.0
-  no_proxy: litellm,ollama,sandbox-manager,agent-postgres,agent-redis,phoenix,socket-proxy-ro,egress-proxy,browser,reranker,localhost,127.0.0.1,0.0.0.0
+  NO_PROXY: litellm,ollama,sandbox-manager,agent-postgres,agent-redis,phoenix,socket-proxy-ro,egress-proxy,browser,reranker,searxng,localhost,127.0.0.1,0.0.0.0
+  no_proxy: litellm,ollama,sandbox-manager,agent-postgres,agent-redis,phoenix,socket-proxy-ro,egress-proxy,browser,reranker,searxng,localhost,127.0.0.1,0.0.0.0
 
 x-app-env: &app-env
   <<: *proxy-env
@@ -24,6 +24,9 @@ x-app-env: &app-env
   LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?}
   TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
   BRAVE_API_KEY: ${BRAVE_API_KEY:-}
+  TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+  SERPAPI_API_KEY: ${SERPAPI_API_KEY:-}
+  SEARXNG_URL: http://searxng:8080            # last-resort search after the API caps (search.providers, policy.yaml)
   OWNER_ID: ${OWNER_ID:?}
   AGENT_JWT_SECRET: ${AGENT_JWT_SECRET:?}
   HARNESS_TOKEN: ${HARNESS_TOKEN:?}
@@ -281,6 +284,21 @@ services:
       - ./config/egress-allowlist.txt:/etc/squid/allowlist.txt:ro
     restart: unless-stopped
     networks: [agent, egress, sandbox]
+
+  searxng:                                   # backup web search: JSON API on the agent network only; its engines
+    image: searxng/searxng:latest            # (google, duckduckgo, bing, yahoo) are reached through squid :4750 (allowlist)
+    volumes: ["./config/searxng/settings.yml:/etc/searxng/settings.yml:ro"]
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:-agent-harness-internal-only}   # no sessions or public access; any value works
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped                  # always running, so engine connections stay warm
+    networks: [agent]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   browser:                                   # §12b read-only renderer: headless Chromium, no host ports,
     build: ./browser                         # internal network only; all page traffic via squid :4751

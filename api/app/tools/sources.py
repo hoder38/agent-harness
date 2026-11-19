@@ -19,7 +19,8 @@ from ..models import Job
 from ..settings import get_settings
 from . import browser
 from .authority import domain_of
-from .web import BRAVE_URL, MAX_DOWNLOAD_BYTES, _clean, check_url, html_to_text, region_params
+from .search_backend import run_search
+from .web import MAX_DOWNLOAD_BYTES, check_url, html_to_text, region_params
 
 LEDGER_TTL_S = 86400
 FETCH_CACHE_TTL_S = 86400
@@ -60,29 +61,10 @@ async def search_web(query: str, *, count: int = 5, freshness: Freshness | None 
     if err := query_blocked(query):
         out["error"] = err
         return out  # nothing sent, nothing charged
-    key = get_settings().brave_api_key
-    if not key:
-        out["error"] = "web search is not configured"
-        return out
-    params = {k: v for k, v in args.items() if v is not None}
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:  # trust_env → strict egress proxy (allowlisted)
-            r = await client.get(BRAVE_URL, params=params,
-                                 headers={"X-Subscription-Token": key, "Accept": "application/json"})
-        if r.status_code == 429:
-            out["error"] = "search rate limit reached"
-        elif r.status_code != 200:
-            out["error"] = f"search failed: HTTP {r.status_code}"
-        else:
-            for item in ((r.json().get("web") or {}).get("results") or [])[:count]:
-                url = item.get("url") or ""
-                if check_url(url):
-                    continue
-                out["hits"].append({"url": url, "title": _clean(item.get("title")),
-                                    "snippet": _clean(item.get("description")), "domain": domain_of(url),
-                                    "age": item.get("page_age") or item.get("age")})
-    except httpx.HTTPError as e:
-        out["error"] = f"search failed: {type(e).__name__}"
+    res = await run_search(query, region_params(query), count=count, freshness=freshness)
+    out.update(hits=res["hits"], error=res["error"], provider=res.get("provider"), cached=res.get("cached", False))
+    if out["error"] == "web search is not configured":
+        return out  # not cached: configuring a key later must take effect at once
     await _ledger_put(lkey, out)
     return out
 

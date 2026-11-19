@@ -8,6 +8,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 import httpx
+import trafilatura
 from langchain_core.tools import tool
 
 from .. import config
@@ -78,12 +79,30 @@ class _TextExtractor(HTMLParser):
             self.parts.append(data)
 
 
-def html_to_text(doc: str) -> tuple[str, str]:
+def _plain_text(doc: str) -> tuple[str, str]:
     p = _TextExtractor()
     p.feed(doc)
     text = re.sub(r"[ \t\r\f\v]+", " ", "".join(p.parts))
     text = re.sub(r"\s*\n\s*", "\n", text).strip()
     return p.title.strip(), text
+
+
+_MIN_MAIN_CHARS = 200
+
+
+def html_to_text(doc: str) -> tuple[str, str]:
+    """Main article text via Trafilatura (no menus, ads, footers). Falls back to the plain tag stripper when
+    Trafilatura finds nothing or only a stub, e.g. on listings and tables."""
+    title, plain = _plain_text(doc)
+    try:
+        main = trafilatura.extract(doc, include_comments=False, include_tables=True, favor_recall=True) or ""
+    except Exception:  # malformed markup must never fail a page read
+        main = ""
+    main = re.sub(r"[ \t\r\f\v]+", " ", main)
+    main = re.sub(r"\s*\n\s*", "\n", main).strip()
+    if len(main) < _MIN_MAIN_CHARS and len(plain) > len(main):
+        return title, plain
+    return title, main
 
 
 def check_url(url: str) -> str | None:
@@ -98,25 +117,19 @@ def check_url(url: str) -> str | None:
 
 @tool
 async def web_search(query: str) -> str:
-    """Search the web (Brave). Returns the top results as title, URL and snippet.
+    """Search the web. Returns the top results as title, URL and snippet.
     Use for current events, recent facts, prices, or anything you are not sure about."""
-    key = get_settings().brave_api_key
-    if not key:
+    from .search_backend import available, run_search
+
+    if not available():
         return "Web search is not configured."
-    async with httpx.AsyncClient(timeout=15) as client:  # trust_env → strict egress proxy (allowlisted)
-        try:
-            r = await client.get(
-                BRAVE_URL,
-                params={"q": query[:400], "count": 5, **region_params(query)},
-                headers={"X-Subscription-Token": key, "Accept": "application/json"},
-            )
-        except httpx.HTTPError as e:
-            return f"Search failed: {type(e).__name__}"
-    if r.status_code == 429:
-        return "Search rate limit reached; try again shortly or answer without searching."
-    if r.status_code != 200:
-        return f"Search failed: HTTP {r.status_code}"
-    return format_results(r.json())
+    res = await run_search(query, region_params(query))
+    if res["error"]:
+        if "rate limit" in res["error"]:
+            return "Search rate limit reached; try again shortly or answer without searching."
+        return res["error"][:1].upper() + res["error"][1:]
+    return format_results({"web": {"results": [
+        {"title": h["title"], "url": h["url"], "description": h["snippet"]} for h in res["hits"]]}})
 
 
 @tool
