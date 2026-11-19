@@ -139,9 +139,42 @@ class Job(BaseModel):
 |---|---|---|---|
 | nodeReact | `POST /api/agent/threads/{id}/runs` (SSE stream), `GET /api/agent/threads/{id}`, `POST /api/agent/runs/{id}/resume`, `POST /api/agent/runs/{id}/cancel`, `PUT /api/agent/runs/{id}/feedback`, `/api/agent/todos` CRUD, `/api/agent/inbox`, `POST /api/agent/uploads` | Short-lived JWT issued by nodeReact (see §4a) | Complex chat, todos, approvals, uploads |
 | LINE | `POST /line/webhook` | Verify `X-Line-Signature`; allowlist owner LINE userId | Reply quickly with reply token; long jobs reply later via push API. Never send PRIVATE content to LINE. **VERIFY** current reply-token expiry and content-download retention. |
+| LINE group/room | same webhook, `source.type` group or room | Signature; the owner must be a member (else the bot leaves) | Separate group bot (§4b), not the owner's agent |
 | Cron | arq cron `schedules_cron` reads the `schedules` table every minute (Asia/Taipei) | internal | morning brief, nightly eval, owner prompts (§19) |
 | Events | `POST /events/{source}` | per-source HMAC (`X-Hub-Signature-256`) | GitHub webhook etc. → Inbox item only, never an agent run (§19) |
 | Copilot ingest | `POST /ingest/copilot` on `127.0.0.1:8100` | Bearer token from `~/.config/harness/token` | Bypasses router (§9) |
+
+### 4b. LINE group bot (implemented 2026-11-18, `app/line_group.py`)
+A small assistant for LINE groups and rooms, separate from the owner's agent: it never calls `pipeline.submit`, so
+no Gate 0 job, router, decision log, Postgres, history summary, memory or notes, and nothing appears on the web.
+The owner's 1:1 LINE chat is unchanged; the owner's messages inside a group are group messages.
+- **Access.** `line_group.allow: owner_member` checks the owner's membership with the group/room member-profile API
+  (cached 1 h, 5 min when not a member); other chats are left (`POST /v2/bot/{group|room}/{id}/leave`).
+  `allowed_groups` always pass. "Allow bot to join group chats" must be on in the LINE console.
+- **Session.** Redis `lg:{chat}:meta` (sid, last_msg_ts, last_reset_ts) and `lg:{chat}:{sid}:order|e` (message ids
+  in order, entries by id; 25 h TTL). A message starts a new session when idle ≥ `idle_reset_s` (1 h) **and** the
+  last reset is ≥ `min_reset_interval_s` (24 h) old, so steady talk never resets. A reset or a `leave` event
+  deletes the timeline and `/files/line-group/<chat>/`. Entries: sender display name, time, text; stickers as
+  their keywords (or message-sticker text); pictures as OCR + caption (`image_chars`); voice as the transcript
+  (`voice_chars`; the audio file is deleted at once); video, files and locations are not kept. Bot replies are
+  stored under their `sentMessages[].id`, so quoting them works. Oldest entries go first past
+  `max_history_tokens` (12k, chars / 1.3), with their picture; only the newest `max_images` pictures stay on disk.
+- **Edits and unsends.** `messageEdited` replaces the stored text (marked edited); `unsend` deletes the entry and
+  its file (LINE asks that unsent content becomes unusable).
+- **Preprocessing.** Pictures and voice are downloaded to `/files/line-group/<chat>/<sid>/<msg id>` and read by
+  the media-worker function `extract_file(path, kind)` (no attachments row, nothing cached; the path must stay under
+  `line-group/`): the same OCR/caption and Whisper as §5.
+- **Cue.** Only a text with a mention whose `isSelf` is true (a new `@bot` added by an edit counts once). Quoting
+  without `@bot` is not a cue. The answer waits up to `media_wait_s` for pictures/voice still being read; the
+  quoted entry comes first in the prompt (a quoted picture is also sent as the image), then the timeline as
+  `<untrusted>` data, then the question.
+- **Model and tools.** `local` while the GPU is FREE, else `cloud_model` (kill switch off, budget left; spend is
+  counted, the prompt goes through Gate 0 redaction); kill switch `all` → a "busy" reply. The only tool is
+  `web_search` (query redacted), at most `max_search_rounds`; it uses Brave until this month's Brave count (all
+  callers) reaches `search.brave_max_month` (500), then SearXNG only (never Tavily/SerpApi).
+- **Reply.** Reply token only, never push or Telegram. textV2 with `{asker}` @mentioning the asker (when LINE gives
+  the userId) and `quoteToken` of the cue. Past `deadline_s` (35 s) a short "too slow" reply; errors give a short
+  apology. Logs are content-free (chat id suffix, model, error type).
 
 ### 4a. nodeReact → agent-api authentication
 - nodeReact (Express) adds `GET /api/agent-token`: for a logged-in owner session, returns a JWT

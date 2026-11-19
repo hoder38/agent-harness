@@ -28,7 +28,7 @@ def _messages(text: str) -> list[dict]:
     return [{"type": "text", "text": c} for c in chunks]
 
 
-async def _post(path: str, payload: dict) -> None:
+async def _post(path: str, payload: dict) -> dict:
     s = get_settings()
     if not s.line_channel_access_token:
         raise RuntimeError("LINE_CHANNEL_ACCESS_TOKEN not set")
@@ -39,10 +39,68 @@ async def _post(path: str, payload: dict) -> None:
             json=payload,
         )
         r.raise_for_status()
+        try:
+            return r.json() if r.content else {}
+        except ValueError:
+            return {}
+
+
+async def _get(path: str) -> httpx.Response:
+    s = get_settings()
+    if not s.line_channel_access_token:
+        raise RuntimeError("LINE_CHANNEL_ACCESS_TOKEN not set")
+    async with httpx.AsyncClient(timeout=10) as c:
+        return await c.get(f"{s.line_api_base}{path}",
+                           headers={"Authorization": f"Bearer {s.line_channel_access_token}"})
 
 
 async def reply(reply_token: str, text: str) -> None:
     await _post("/v2/bot/message/reply", {"replyToken": reply_token, "messages": _messages(text)})
+
+
+async def reply_messages(reply_token: str, messages: list[dict]) -> list[dict]:
+    """Reply with ready message objects; returns LINE's `sentMessages` ([{id, quoteToken}])."""
+    res = await _post("/v2/bot/message/reply", {"replyToken": reply_token, "messages": messages[:5]})
+    return res.get("sentMessages") or []
+
+
+def mention_messages(text: str, user_id: str | None, quote_token: str | None = None) -> list[dict]:
+    """textV2 messages that @mention `user_id` at the start of the first one and quote the asker's message.
+    Braces in the answer are escaped (textV2 substitutes `{key}`)."""
+    text = text.strip() or "(empty)"
+    head = "{asker} " if user_id else ""
+    limit = 4000   # room for escaped braces under the 5000-char cap
+    chunks = [text[i:i + limit] for i in range(0, len(text), limit)][:5]
+    out: list[dict] = []
+    for i, c in enumerate(chunks):
+        body = c.replace("{", "{{").replace("}", "}}")
+        m: dict = {"type": "textV2", "text": (head if i == 0 else "") + body}
+        if i == 0 and user_id:
+            m["substitution"] = {"asker": {"type": "mention", "mentionee": {"type": "user", "userId": user_id}}}
+        if i == 0 and quote_token:
+            m["quoteToken"] = quote_token
+        out.append(m)
+    return out
+
+
+def _chat_path(source_type: str, chat_id: str) -> str:
+    return f"/v2/bot/{'room' if source_type == 'room' else 'group'}/{chat_id}"
+
+
+async def member_name(source_type: str, chat_id: str, user_id: str) -> str | None:
+    """Display name of a group/room member; None when not a member (404) or on error."""
+    try:
+        r = await _get(f"{_chat_path(source_type, chat_id)}/member/{user_id}")
+    except (httpx.HTTPError, RuntimeError) as e:
+        log.info("LINE member profile failed: %s", type(e).__name__)
+        return None
+    if r.status_code != 200:
+        return None
+    return str(r.json().get("displayName") or "") or None
+
+
+async def leave(source_type: str, chat_id: str) -> None:
+    await _post(f"{_chat_path(source_type, chat_id)}/leave", {})
 
 
 def thread_id(user_id: str) -> str:

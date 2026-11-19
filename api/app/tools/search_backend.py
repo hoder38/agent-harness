@@ -237,24 +237,31 @@ async def _searxng(query: str, params: dict[str, Any], count: int, freshness: st
 _CALL = {"brave": _brave, "tavily": _tavily, "serpapi": _serpapi}
 
 
-async def run_search(query: str, params: dict[str, Any], *, count: int = 5,
-                     freshness: str | None = None) -> dict[str, Any]:
+async def run_search(query: str, params: dict[str, Any], *, count: int = 5, freshness: str | None = None,
+                     providers: tuple[str, ...] | None = None,
+                     soft_caps: dict[str, int] | None = None) -> dict[str, Any]:
     """{hits[{url,title,snippet,domain,age,provider}], error, provider, cached}. `params` are the Brave-style
-    locale params (country, search_lang); the caller has already run the Gate 0 check on `query`."""
+    locale params (country, search_lang); the caller has already run the Gate 0 check on `query`.
+    `providers` limits the API providers tried (default all, SearXNG is always the last resort); `soft_caps` skips a
+    provider once this month's count reaches the given number (below its real cap: the LINE group bot)."""
     ttl = int(_cfg().get("cache_ttl_s", 14400))
     key = _cache_key(query, params, count, freshness)
     if ttl > 0 and (raw := await state.get_redis().get(key)):
         return {**json.loads(raw), "cached": True}
-    out = await _run_search(query, params, count, freshness)
+    out = await _run_search(query, params, count, freshness, providers, soft_caps or {})
     # An empty SearXNG answer usually means its engines were blocked, so only that is not kept.
     if ttl > 0 and not out["error"] and (out["hits"] or out.get("provider") != "searxng"):
         await state.get_redis().set(key, json.dumps(out, ensure_ascii=False), ex=ttl)
     return {**out, "cached": False}
 
 
-async def _run_search(query: str, params: dict[str, Any], count: int, freshness: str | None) -> dict[str, Any]:
+async def _run_search(query: str, params: dict[str, Any], count: int, freshness: str | None,
+                      providers: tuple[str, ...] | None = None,
+                      soft_caps: dict[str, int] | None = None) -> dict[str, Any]:
     errors: list[str] = []
-    for name in PROVIDERS:
+    for name in PROVIDERS if providers is None else [p for p in PROVIDERS if p in providers]:
+        if name in (soft_caps or {}) and await used(name) >= soft_caps[name]:
+            continue
         if not _key(name) or not await _take(name):
             continue
         res = await _CALL[name](query, params, count, freshness)

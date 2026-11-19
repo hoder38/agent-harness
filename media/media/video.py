@@ -79,7 +79,7 @@ async def grab(src: str, t: float, dst: str, max_side: int) -> bool:
 
 async def extract(att: dict[str, Any], *, progress=None) -> dict[str, Any]:
     v = common.sub("video")
-    src = str(common.file_path(att["sha256"]))
+    src = str(common.src_path(att))
     info = await probe(src)
     if info["duration_s"] > float(v.get("max_s", 3 * 3600)):
         raise ValueError(f"too long ({common.mmss(info['duration_s'])}; limit {common.mmss(float(v.get('max_s', 10800)))})")

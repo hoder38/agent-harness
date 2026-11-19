@@ -52,6 +52,17 @@ def file_path(sha: str) -> Path:
     return FILES_ROOT / sha[:2] / sha
 
 
+def src_path(att: dict[str, Any]) -> Path:
+    """The file to read: an explicit `path` (LINE group media, no attachments row; must stay under
+    FILES_ROOT/line-group) or the sha256-named upload."""
+    if att.get("path"):
+        p = Path(att["path"]).resolve()
+        if not p.is_relative_to((FILES_ROOT / "line-group").resolve()):
+            raise ValueError("path outside the LINE group files")
+        return p
+    return file_path(att["sha256"])
+
+
 def get_redis() -> aioredis.Redis:
     global _redis
     if _redis is None:

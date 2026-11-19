@@ -139,3 +139,25 @@ def test_shelf_prices_pair_with_the_nearest_sized_product():
                                        ("干物", "干物"), ("国内製造", "国内製造"), ("かつお荒节使用", "かつお荒节使用")])
 def test_ocr_lines_turn_traditional_only_when_plainly_simplified_chinese(line, want):
     assert image._trad(line) == want
+
+
+async def test_extract_file_reads_line_group_paths_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(common, "FILES_ROOT", tmp_path)
+    f = tmp_path / "line-group" / "C1" / "s1" / "m1"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"x")
+    seen = []
+
+    async def fake_extract(att):
+        seen.append(str(common.src_path(att)))
+        return {"kind": "image", "text": "OCR", "summary": "s", "meta": {}}
+
+    monkeypatch.setattr(image, "extract", fake_extract)
+    assert await worker.extract_file({}, str(f), "image") == {"kind": "image", "text": "OCR"}
+    assert seen == [str(f.resolve())]
+    with pytest.raises(ValueError):
+        await worker.extract_file({}, str(tmp_path / "ab" / "abc"), "image")
+    with pytest.raises(ValueError):
+        await worker.extract_file({}, str(tmp_path / "line-group" / ".." / "ab" / "abc"), "image")
+    with pytest.raises(ValueError):
+        await worker.extract_file({}, str(f), "video")

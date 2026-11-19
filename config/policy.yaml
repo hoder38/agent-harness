@@ -1,6 +1,6 @@
 # Decision-layer policy (hot-reloaded on mtime change). Bump `version` on every change and
 # review with `python -m app.tools.replay --policy config/policy.next.yaml --since 14d` first.
-version: 2026-11-18.2
+version: 2026-11-18.3
 
 thresholds:
   clarify_below: 0.7      # intent confidence < this -> route=clarify on a local model (no tier bump)
@@ -268,6 +268,28 @@ media:
     docling_max_pages: 50             # longer PDFs use plain page text (fast)
     scanned_chars_per_page: 30        # below this a PDF counts as scanned → RapidOCR
     ocr_max_pages: 30
+# LINE groups/rooms (§4b): app/line_group.py. Not the owner's agent: no memory, notes, knowledge base, history
+# summary, Postgres or web page; web search is the only tool; reply token only (never push); answers only when
+# @mentioned. Pictures (OCR + caption) and voice (transcript) are read by the media-worker as they arrive.
+line_group:
+  enabled: true
+  allow: owner_member          # owner_member: only groups/rooms the owner is in (others: the bot leaves) | any
+  allowed_groups: []           # group/room ids always allowed
+  idle_reset_s: 3600           # the session resets after this idle time ...
+  min_reset_interval_s: 86400  # ... once the last reset is at least this old (talk that never pauses never resets)
+  max_history_tokens: 12000    # oldest entries (and their pictures) dropped past this (≈ chars / 1.3)
+  max_images: 50               # pictures kept on disk per session (older ones keep only their text)
+  image_chars: 800             # OCR + caption kept per picture
+  voice_chars: 2000            # transcript kept per voice message
+  extract_timeout_s: 120
+  media_wait_s: 15             # a cue waits this long for pictures/voice still being read
+  deadline_s: 35               # the reply token lasts about a minute; past this a short "too slow" reply
+  max_search_rounds: 2
+  answer_tokens: 800
+  cloud_model: cloud_fast      # when the GPU is not FREE (kill switch off, budget left); FREE → local
+  search:
+    brave_max_month: 500       # this month's Brave count (all callers) at or above this → SearXNG only
+
 defer_recheck_s: 300
 gpu_concurrency: 2
 

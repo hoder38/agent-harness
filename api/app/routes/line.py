@@ -1,4 +1,5 @@
-"""LINE webhook (§4, phase 8): signature check, owner allowlist, quick reply, push for long jobs."""
+"""LINE webhook (§4, phase 8): signature check, owner allowlist, quick reply, push for long jobs. Group and room
+events go to the separate group bot (app/line_group.py, §4b)."""
 import json
 import logging
 import time
@@ -7,7 +8,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 
-from .. import media, pipeline, state
+from .. import line_group, media, pipeline, state
 from ..channels import line
 from ..models import Job
 from ..settings import get_settings
@@ -17,6 +18,9 @@ router = APIRouter()
 
 
 async def handle_event(ev: dict[str, Any], enqueue: pipeline.Enqueue, arq: Any = None) -> None:
+    if (ev.get("source") or {}).get("type") in ("group", "room"):
+        await line_group.handle(ev, arq)
+        return
     s = get_settings()
     user_id = (ev.get("source") or {}).get("userId")
     if not s.line_owner_user_id or user_id != s.line_owner_user_id:

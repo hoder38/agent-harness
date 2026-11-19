@@ -224,7 +224,7 @@ async def describe(img: Image.Image, path: str, prompt: str = CAPTION_PROMPT, ma
 
 
 async def extract(att: dict[str, Any]) -> dict[str, Any]:
-    src = str(common.file_path(att["sha256"]))
+    src = str(common.src_path(att))
     img = await asyncio.to_thread(load, src)
     path = await describe_path(bool(att.get("private")))
     text_task = asyncio.create_task(asyncio.to_thread(_ocr_layout, img))

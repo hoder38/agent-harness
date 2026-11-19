@@ -19,6 +19,9 @@ agent-scheduler: cron alert watcher (containers, queue age, budget) → LINE pus
    - `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, and set `CLOUD_FAST_MODEL` / `CLOUD_STRONG_MODEL`.
    - `TYPESAFE_API_KEY` for the Jev router. Without it, routing falls back to Qwen and then to rules.
    - `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_OWNER_USER_ID`.
+     To use the bot in LINE groups, turn on "Allow bot to join group chats" in the LINE Official Account settings.
+     It answers only when @mentioned, uses web search only and keeps nothing of yours (ARCHITECTURE.md §4b,
+     `line_group` in policy.yaml).
 2. `docker compose up -d --build`
    - `agent-api`, `agent-worker`, `agent-worker-bg`, `agent-scheduler`, `vault-indexer` and `gpu-governor` all run
      the `agent-harness-api` image. After an API code change, recreate all six, not just api/worker

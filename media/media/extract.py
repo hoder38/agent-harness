@@ -14,7 +14,7 @@ Progress = Callable[[str], Awaitable[None]] | None
 
 
 async def _voice(att: dict[str, Any], progress: Progress) -> dict[str, Any]:
-    src = str(common.file_path(att["sha256"]))
+    src = str(common.src_path(att))
     info = await video.probe(src)
     if info["has_video"]:
         return await video.extract(att, progress=progress)

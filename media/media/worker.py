@@ -7,7 +7,7 @@ from arq import Retry, cron, func
 from arq.connections import RedisSettings
 
 from . import asr, common
-from .extract import extract
+from .extract import extract, run_extractor
 
 _h = logging.StreamHandler()   # our own logger only: arq already configures its own
 _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
@@ -23,6 +23,14 @@ async def extract_attachment(ctx: dict[str, Any], att_id: str) -> dict[str, Any]
     """Eager: starts right after the upload, so the text is often ready when the owner presses send."""
     att = await extract(att_id)
     return {"status": att["status"], "kind": att["kind"]}
+
+
+async def extract_file(ctx: dict[str, Any], path: str, kind: str) -> dict[str, Any]:
+    """LINE group media (image | voice): text only, no attachments row, nothing cached or stored."""
+    if kind not in ("image", "voice"):
+        raise ValueError(f"unsupported kind {kind}")
+    res = await run_extractor({"kind": kind, "path": path, "private": False})
+    return {"kind": res["kind"], "text": res["text"]}
 
 
 async def media_run(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
@@ -74,7 +82,7 @@ async def unload_idle(ctx: dict[str, Any]) -> None:
 class Settings:
     redis_settings = RedisSettings.from_dsn(common.REDIS_URL)
     queue_name = QUEUE
-    functions = [func(extract_attachment, max_tries=2),
+    functions = [func(extract_attachment, max_tries=2), func(extract_file, max_tries=1),
                  func(media_run, max_tries=50)]   # Retry while the kill switch pauses heavy media
     cron_jobs = [cron(unload_idle, second={0, 30}, run_at_startup=False)]
     max_jobs = int((common.cfg().get("max_jobs") or 2))
