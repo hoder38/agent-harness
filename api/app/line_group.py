@@ -365,8 +365,13 @@ async def web_search(query: str) -> str:
         {"title": h["title"], "url": h["url"], "description": h["snippet"]} for h in res["hits"]]}})
 
 
+def _spend_key() -> str:
+    return f"lg:spend:{state._today()}"
+
+
 async def pick_model(r) -> str | None:
-    """local while the GPU is FREE, else the cloud model (kill switch off, budget left); None = no answer now."""
+    """local while the GPU is FREE; otherwise the cloud model while the groups' shared daily spend is under
+    `cloud_usd_daily` (kill switch off, provider budget left), else local_cpu. Kill switch `all` → None."""
     ks = await state.get_killswitch(r)
     if ks == "all":
         return None
@@ -375,9 +380,11 @@ async def pick_model(r) -> str | None:
     pol = config.policy()
     alias = str(cfg().get("cloud_model", "cloud_fast"))
     provider = (pol.get("providers") or {}).get(alias, "openai")
-    if ks == "off" and not (await state.get_budget(r, pol)).exceeded(provider):
+    spent = float(await r.get(_spend_key()) or 0)
+    if ks == "off" and spent < _c("cloud_usd_daily", 0.5) \
+            and not (await state.get_budget(r, pol)).exceeded(provider):
         return alias
-    return None
+    return "local_cpu"
 
 
 async def _wait_media(r, cid: str, sid: str) -> None:
@@ -421,6 +428,8 @@ async def _account(r, alias: str, usage: dict[str, int]) -> None:
         from .jobs.alerts import check_budget, send_alert
 
         await state.add_spend(r, (pol.get("providers") or {}).get(alias, "openai"), cost)
+        await r.incrbyfloat(_spend_key(), cost)
+        await r.expire(_spend_key(), 7 * 86400)
         for key, msg in await check_budget(pol):
             await send_alert(key, msg)
 
@@ -429,10 +438,14 @@ async def run_llm(r, alias: str, messages: list) -> str:
     """Tool loop with web_search as the only tool; the last round has no tools so it must answer."""
     ks = await state.get_killswitch(r)
     llm = make_llm(alias, ks, timeout_s=_c("deadline_s", 35))
-    kw: dict[str, Any] = {"max_tokens": int(_c("answer_tokens", 800))}
+    kw: dict[str, Any] = {"max_tokens": int(_c("cpu_answer_tokens" if alias == "local_cpu" else "answer_tokens",
+                                               300 if alias == "local_cpu" else 800))}
     if alias in LOCAL_MODELS:
         kw["extra_body"] = {"think": False}
-    rounds = int(_c("max_search_rounds", 2))
+    rounds = int(_c("max_search_rounds", 2)) if alias != "local_cpu" else min(1, int(_c("max_search_rounds", 2)))
+    if alias == "local_cpu":
+        msgs0 = list(messages)
+        messages = [SystemMessage(msgs0[0].content + "你在 CPU 上執行:回答要非常簡短。"), *msgs0[1:]]
     usage = {"input": 0, "output": 0}
     msgs = list(messages)
     try:

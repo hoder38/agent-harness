@@ -255,3 +255,19 @@ def test_mention_messages_escape_braces():
 
     m = line.mention_messages("a {b}", "U1", "q")[0]
     assert m["text"] == "{asker} a {{b}}" and json.dumps(m)
+
+
+async def test_cloud_until_the_groups_daily_cap_then_cpu(redis, bot, monkeypatch):
+    from langchain_core.messages import AIMessage as A
+
+    assert await lg.pick_model(redis) == "local"
+    await redis.set("gpu_state", "BUSY")
+    assert await lg.pick_model(redis) == "cloud_fast"
+    bot.llm.script[:] = [A("ok", usage_metadata={"input_tokens": 1_000_000, "output_tokens": 0,
+                                                  "total_tokens": 1_000_000})] * 6
+    for i in range(1, 7):                       # $0.10 each
+        await bot.send(ev(i, "@bot q", self_mention=True))
+    assert float(await redis.get(lg._spend_key())) == pytest.approx(0.5)
+    assert await lg.pick_model(redis) == "local_cpu"
+    await redis.set("gpu_state", "FREE")
+    assert await lg.pick_model(redis) == "local"
