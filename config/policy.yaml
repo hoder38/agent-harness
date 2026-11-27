@@ -306,13 +306,16 @@ gpu_governor:                # phase 4 (§11): app/governor.py, compose service 
   poll_s: 2
   gaming_container: steam-headless
   gaming_util: 30          # GPU util % (with steam-headless running) that counts as gaming; NVENC > 0 always does
+  gaming_free_vram_gb: 4   # steam-headless running and real free VRAM (total - used) below this -> GAMING at once
+                           # (a starting game needs VRAM before NVENC/util show; 2026-11-27)
   gaming_exit_s: 300       # stay GAMING this long after the condition clears
   busy_util: 70            # GPU util % sustained for busy_enter_s -> BUSY (ignored while harness jobs hold the GPU)
-  busy_enter_s: 30
-  busy_free_vram_gb: 8     # free VRAM (not counting Ollama's own models) below this for busy_enter_s -> BUSY
+  busy_enter_s: 30         # BUSY is util only; the free-VRAM rule (busy_free_vram_gb) was removed 2026-11-27
   busy_exit_s: 120
   inflight_short_s: 20     # a local run older than this when GAMING starts is moved off the GPU (cloud / deferred)
   heartbeat_ttl_s: 30      # no governor heartbeat for this long -> LINE alert
+  vram_history_every_s: 60 # Redis gpu_governor:vram snapshot interval (also one per transition); host/gpu-state.sh history
+  vram_history_keep: 10080 # snapshots kept (7 days at 60 s)
   # Ollama models left in VRAM on GAMING (only the chat models are unloaded; 2026-11-09). Embeddings listed here
   # also keep running on the GPU while GAMING (app/rag/embed.py). The reranker service is not Ollama: it stays on
   # the GPU (~1.2 GB) regardless.

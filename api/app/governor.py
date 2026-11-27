@@ -22,6 +22,7 @@ GIB = 2**30
 OVERRIDE_KEY = "gpu_state_override"      # host/gpu-state.sh: manual FREE|BUSY|GAMING until cleared
 HEARTBEAT_KEY = "gpu_governor:heartbeat"
 TRANSITIONS_KEY = "gpu_governor:transitions"
+VRAM_KEY = "gpu_governor:vram"            # VRAM snapshots every vram_history_every_s and on each transition
 
 
 @dataclass
@@ -42,7 +43,6 @@ class Governor:
         self.state = current if current in STATES else "FREE"
         self.gaming_seen: float | None = None
         self.util_high_since: float | None = None
-        self.vram_low_since: float | None = None
         self.calm_since: float | None = None
         self.reason = ""
 
@@ -51,37 +51,34 @@ class Governor:
 
     def step(self, s: Sample) -> str:
         util = 0 if s.own_jobs else s.util
-        gaming = s.steam and (s.enc > 0 or util > self._c("gaming_util", 30))
+        real_free_gb = s.total_gb - s.used_gb
+        # A starting game needs VRAM before it shows NVENC/util load (2026-11-24: 6 min with Qwen resident).
+        vram_short = real_free_gb < self._c("gaming_free_vram_gb", 4)
+        gaming = s.steam and (s.enc > 0 or util > self._c("gaming_util", 30) or vram_short)
         if gaming:
             self.gaming_seen = s.t
         if self.state == "GAMING" and self.gaming_seen is None:
             self.gaming_seen = s.t  # started in GAMING (restart): hold for the exit window
         if gaming or (self.state == "GAMING" and s.t - self.gaming_seen < self._c("gaming_exit_s", 300)):
             if gaming:
-                self.reason = f"{self.cfg.get('gaming_container', 'steam-headless')} running, nvenc={s.enc}% util={util}%"
+                self.reason = (f"{self.cfg.get('gaming_container', 'steam-headless')} running, nvenc={s.enc}% "
+                               f"util={util}% free VRAM {real_free_gb:.1f} GB")
             self.state, self.util_high_since, self.calm_since = "GAMING", None, None
             return self.state
 
-        free_gb = s.total_gb - s.used_gb + s.ollama_gb
+        # BUSY is util only. The VRAM rule (free < 8 GB) was dropped 2026-11-27: Ollama under-reports Qwen by ~1 GB
+        # and the harness's own reranker/media models count as foreign, so it only ever fired falsely (pinned for days).
         busy_util = self._c("busy_util", 70)
         if util > busy_util:
             self.util_high_since = s.t if self.util_high_since is None else self.util_high_since
         else:
             self.util_high_since = None
-        low_vram = free_gb < self._c("busy_free_vram_gb", 8)
-        # Sustained like util: while Ollama loads/unloads a model, /api/ps lags the real VRAM for a few seconds.
-        if low_vram:
-            self.vram_low_since = s.t if self.vram_low_since is None else self.vram_low_since
-        else:
-            self.vram_low_since = None
         enter_s = self._c("busy_enter_s", 30)
-        vram_busy = self.vram_low_since is not None and s.t - self.vram_low_since >= enter_s
-        hot = self.util_high_since is not None and s.t - self.util_high_since >= enter_s
-        if vram_busy or hot:
-            self.reason = f"free VRAM {free_gb:.1f} GB for {enter_s:.0f}s" if vram_busy else f"util {util}% for {enter_s:.0f}s"
+        if self.util_high_since is not None and s.t - self.util_high_since >= enter_s:
+            self.reason = f"util {util}% for {enter_s:.0f}s"
             self.state, self.calm_since = "BUSY", None
         elif self.state == "BUSY":
-            if util <= busy_util and not low_vram:
+            if util <= busy_util:
                 self.calm_since = s.t if self.calm_since is None else self.calm_since
                 if s.t - self.calm_since >= self._c("busy_exit_s", 120):
                     self.state, self.reason, self.calm_since = "FREE", "below BUSY thresholds", None
@@ -141,14 +138,33 @@ async def own_jobs(r, lease_s: int = 900) -> bool:
     return await r.zcount(state.GpuSemaphore.KEY, time.time() - lease_s, "+inf") > 0
 
 
-async def publish(r, new: str, *, reason: str, override: bool, sample: dict[str, Any] | None, ttl_s: int) -> bool:
+def vram_record(s: Sample, models: list[dict[str, Any]], state_: str) -> dict[str, Any]:
+    """One VRAM snapshot for gpu_governor:vram / transitions. NVML shows no per-process usage inside the
+    container, so `other_gb` (used - Ollama's size_vram) lumps the reranker, media-worker, Ollama's unreported
+    overhead and anything foreign (games) together; `models` lists what Ollama holds."""
+    def r2(x: float) -> float:
+        return round(x, 2)
+
+    return {"at": round(time.time(), 1), "state": state_, "used_gb": r2(s.used_gb), "free_gb": r2(s.total_gb - s.used_gb),
+            "ollama_gb": r2(s.ollama_gb), "other_gb": r2(s.used_gb - s.ollama_gb), "util": s.util, "enc": s.enc,
+            "steam": s.steam, "own_jobs": s.own_jobs,
+            "models": {(m.get("name") or m.get("model")): r2(int(m.get("size_vram") or 0) / GIB) for m in models}}
+
+
+async def record_vram(r, rec: dict[str, Any], keep: int) -> None:
+    await r.lpush(VRAM_KEY, json.dumps(rec))
+    await r.ltrim(VRAM_KEY, 0, keep - 1)
+
+
+async def publish(r, new: str, *, reason: str, override: bool, sample: dict[str, Any] | None, ttl_s: int,
+                  vram: dict[str, Any] | None = None) -> bool:
     prev = await r.get("gpu_state")
     changed = prev != new
     if changed:
         await r.set("gpu_state", new)
         await r.publish("gpu_state_changed", new)
         await r.lpush(TRANSITIONS_KEY, json.dumps({"from": prev, "to": new, "at": time.time(), "reason": reason,
-                                                   "override": override}))
+                                                   "override": override, "vram": vram}))
         await r.ltrim(TRANSITIONS_KEY, 0, 199)
         log.info("gpu_state %s -> %s (%s)", prev, new, reason)
     await r.set(HEARTBEAT_KEY, json.dumps({"at": time.time(), "state": new, "override": override,
@@ -162,6 +178,7 @@ async def main() -> None:
     r = state.get_redis()
     gov = Governor((config.policy().get("gpu_governor") or {}), await r.get("gpu_state") or "FREE")
     nvml: Nvml | None = None
+    last_record = 0.0
     async with httpx.AsyncClient(timeout=3, trust_env=False) as http:
         while True:
             cfg = config.policy().get("gpu_governor") or {}
@@ -180,9 +197,13 @@ async def main() -> None:
                 auto = gov.step(sample)
                 override = await r.get(OVERRIDE_KEY)
                 new = override if override in STATES else auto
-                await publish(r, new, reason=f"override ({auto} measured)" if override in STATES else gov.reason,
-                              override=override in STATES,
-                              sample={**sample.__dict__, "auto": auto}, ttl_s=ttl)
+                rec = vram_record(sample, models, new)
+                changed = await publish(r, new, reason=f"override ({auto} measured)" if override in STATES else gov.reason,
+                                        override=override in STATES,
+                                        sample={**sample.__dict__, "auto": auto}, ttl_s=ttl, vram=rec)
+                if changed or sample.t - last_record >= float(cfg.get("vram_history_every_s", 60)):
+                    await record_vram(r, rec, int(cfg.get("vram_history_keep", 10080)))
+                    last_record = sample.t
                 if new == "GAMING" and (gone := await unload_gpu_models(
                         http, models, set(cfg.get("keep_on_gaming") or []))):
                     log.info("unloaded from VRAM: %s", ", ".join(gone))

@@ -915,8 +915,8 @@ Container with NVML access (`capabilities: [utility]`) and read-only Docker even
 | State | Enter when | Exit when | Action |
 |---|---|---|---|
 | FREE | — | — | normal |
-| BUSY | GPU util > 70% for 30 s or free VRAM < 8 GB for 30 s (Ollama load/unload blips last seconds; 2026-11-10) | below thresholds for 2 min | new non-private local jobs → cloud_fast |
-| GAMING | `steam-headless` container running **and** (NVENC encoder util > 0 or GPU util > 30%) | 5 min after condition clears | unload the Ollama chat models (`POST /api/generate {"model": …, "keep_alive": 0}`); models in `gpu_governor.keep_on_gaming` (embeddings) and the reranker/ASR/OCR/Docling stay on the GPU (2026-11-10, was: all → CPU); all non-private → cloud, private background → defer |
+| BUSY | GPU util > 70% for 30 s (the free VRAM < 8 GB rule, added 2026-11-10, was removed 2026-11-27: it only fired falsely) | util below threshold for 2 min | new non-private local jobs → cloud_fast |
+| GAMING | `steam-headless` container running **and** (NVENC encoder util > 0 or GPU util > 30% or real free VRAM < `gaming_free_vram_gb` 4 GB, 2026-11-27) | 5 min after condition clears | unload the Ollama chat models (`POST /api/generate {"model": …, "keep_alive": 0}`); models in `gpu_governor.keep_on_gaming` (embeddings) and the reranker/ASR/OCR/Docling stay on the GPU (2026-11-10, was: all → CPU); all non-private → cloud, private background → defer |
 
 - Publishes `gpu_state` and transitions to Redis (`SET gpu_state`, `PUBLISH gpu_state_changed`).
 - In-flight local jobs: short ones finish; long ones are requeued on cloud (non-private) or paused.
@@ -934,11 +934,21 @@ Container with NVML access (`capabilities: [utility]`) and read-only Docker even
   - `sem:gpu` (the harness's own GPU jobs).
 - **Transition rules (`Governor.step()`, pure and unit-tested):**
   - While the harness holds the GPU, its own load does not count as BUSY util.
-  - Free VRAM is computed as total − used + Ollama's own resident models, so a loaded Qwen does not trigger BUSY by itself.
+  - BUSY is util only. The free-VRAM rule (total − used + Ollama's resident models < 8 GB) was removed 2026-11-27.
+    Ollama's `size_vram` under-reports Qwen by ~1 GB (5.83 listed vs 6.85 GB measured), and the harness's own
+    reranker and media models count as foreign, so it held free VRAM at 7.3–8.0 GB and pinned BUSY for days
+    (e.g. 11-23 02:30 → 11-24 22:09) without anyone else on the GPU. If VRAM is short when Qwen loads, Ollama
+    offloads layers to the CPU (slower, still local).
+  - GAMING also starts when `steam-headless` runs and real free VRAM (total − used) is below `gaming_free_vram_gb`:
+    on 11-24 a game started 22:03 next to a resident Qwen, ran short of VRAM, and GAMING (and the unload) only came
+    at 22:09 when util passed 30%.
   - Entering GAMING unloads only Ollama models with `size_vram > 0`.
 - **Redis keys:**
   - `SET gpu_state` and `PUBLISH gpu_state_changed`;
-  - `LPUSH gpu_governor:transitions` (last 200);
+  - `LPUSH gpu_governor:transitions` (last 200; each with the VRAM snapshot at the switch);
+  - `LPUSH gpu_governor:vram`: VRAM snapshot every `vram_history_every_s` (60 s, 7 days kept): used, free, Ollama
+    models, `other_gb` = used − Ollama (reranker, media-worker, Ollama overhead, games: NVML shows no per-process
+    usage in the container). `host/gpu-state.sh history [N]` prints them;
   - `gpu_governor:heartbeat` (TTL `heartbeat_ttl_s`).
   - `host/gpu-state.sh FREE|BUSY|GAMING` sets `gpu_state_override`, which wins; `auto` deletes it.
 - **Alerts:** if the heartbeat is missing or reports an error, the alert watcher sends a LINE alert (`governor:heartbeat` / `governor:error`). `gpu_governor.enabled: false` turns this off.
