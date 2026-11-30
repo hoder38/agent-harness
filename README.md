@@ -7,7 +7,7 @@ MVP of `ARCHITECTURE.md` — phases **1** (compose skeleton, ReAct graph, SSE), 
 nodeReact nginx ──► agent-api ──► Redis (arq queues, run event streams, killswitch/budget)
 LINE webhook   ──►     │  gate0 → gate1(stub) → router(Jev→Qwen→rules) → decide() → enqueue
                        ▼
-            agent-worker / agent-worker-bg ──► LiteLLM ──► ollama (qwen3.5:9b) | cloud_fast | cloud_strong
+            agent-worker / agent-worker-bg ──► LiteLLM ──► ollama (qwen3.5-abliterated:9b) | cloud_fast | cloud_strong
                        │                         └─ egress-proxy (squid allowlist) ─► internet
                        └─► Postgres (LangGraph checkpoints, decisions, usage, alerts) ; Phoenix traces
 agent-scheduler: cron alert watcher (containers, queue age, budget) → LINE push
@@ -30,8 +30,10 @@ agent-scheduler: cron alert watcher (containers, queue age, budget) → LINE pus
      A stale `vault-indexer` once loaded the embedding model on the CPU for days (old `num_gpu: 0` rule, 2026-11-18).
 3. Pull the local model. The CLI must bypass the proxy to reach its own server:
    ```
-   docker compose exec -e OLLAMA_HOST=127.0.0.1:11434 -e NO_PROXY='*' ollama ollama pull qwen3.5:9b
+   docker compose exec -e OLLAMA_HOST=127.0.0.1:11434 -e NO_PROXY='*' ollama ollama pull huihui_ai/qwen3.5-abliterated:9b
+   docker compose exec -e OLLAMA_HOST=127.0.0.1:11434 ollama sh -c 'printf "FROM huihui_ai/qwen3.5-abliterated:9b\nPARAMETER presence_penalty 1.5\n" > /tmp/M && ollama create qwen3.5-abliterated:9b -f /tmp/M'
    ```
+   The local model is the abliterated (uncensored) Qwen3.5 9B; `qwen3.5:9b` is the official, filtered one.
 4. Backups need root once:
    ```
    sudo zfs create tank/agent-backup && sudo chown hoder:hoder /tank/agent-backup
@@ -74,7 +76,7 @@ SSE event types: `decision`, `token`, `reset`, `tool`, `status`, `attachment`, `
 - `/remember <fact>` saves a long-term memory (private if the thread or the fact is private).
 
 **Web tools** (chat/assistant routes; never on PRIVATE threads)
-- `web_search` tries Brave (`BRAVE_API_KEY`), Tavily (`TAVILY_API_KEY`), SerpApi/Google (`SERPAPI_API_KEY`) in that order, each until its monthly cap in `search.providers` (800 / 900 / 250 calls per calendar month, Asia/Taipei; counters restart on the 1st), then the local SearXNG service (Google + DuckDuckGo + Bing + Yahoo through the egress allowlist). Errors, timeouts and rate limits also move on to the next provider; quota answers pause that provider for an hour. Providers without a key are skipped; with no key and no `SEARXNG_URL` the tool is not offered. When SearXNG answered, cloud chat reads full pages instead of snippets. Identical searches are answered from a 4 h cache (`search.cache_ttl_s`). Page text is extracted with Trafilatura.
+- `web_search` tries Brave (`BRAVE_API_KEY`), Tavily (`TAVILY_API_KEY`), SerpApi/Google (`SERPAPI_API_KEY`) in that order, each until its monthly cap in `search.providers` (800 / 900 / 250 calls per calendar month, Asia/Taipei; counters restart on the 1st), then the local SearXNG service (Yahoo + Wikipedia through the egress allowlist). Errors, timeouts and rate limits also move on to the next provider; quota answers pause that provider for an hour. Providers without a key are skipped; with no key and no `SEARXNG_URL` the tool is not offered. When SearXNG answered, cloud chat reads full pages instead of snippets. Identical searches are answered from a 4 h cache (`search.cache_ttl_s`). Page text is extracted with Trafilatura.
 - `fetch_page` can read any public URL through squid port 4751. Private, LAN, docker and metadata IPs are blocked on both ports. Port 4750 still enforces the allowlist.
 - Fetched content is wrapped in `<untrusted>` tags, capped at 2 MB download and 8000 chars of text.
 
@@ -212,7 +214,7 @@ Media-worker tests: `docker compose --profile test build media-test && docker co
 
 **Resolved VERIFY items**
 - The edge network is `anomopi_default`.
-- The Qwen tag is `qwen3.5:9b`. There is no Q6_K tag; override it with `LOCAL_MODEL`.
+- The Qwen tag is `qwen3.5-abliterated:9b` (official: `qwen3.5:9b`). There is no Q6_K tag; override it with `LOCAL_MODEL`.
 - The `typesafe-sdk` 0.7.5 API is confirmed.
 
 **Live acceptance checks**

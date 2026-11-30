@@ -301,9 +301,12 @@ def build_grounded_graph(
     max_turns: int = 20,
     summary: dict[str, Any] | None = None,
     rewriter: BaseChatModel | None = None,
+    base_system: str | None = None,
 ):
     """`rewriter`: the local GPU model for `resolve_request` when the turn runs on a cloud tier (worker passes it
-    only while the GPU is FREE): a one-line rewrite takes ~0.7 s there vs ~4 s on cloud_fast (2026-11-10)."""
+    only while the GPU is FREE): a one-line rewrite takes ~0.7 s there vs ~4 s on cloud_fast (2026-11-10).
+    `base_system`: replaces BASE_SYSTEM in the answer prompts (the LINE group bot is not the owner's assistant)."""
+    system_base = base_system or BASE_SYSTEM
     search = search or src.search_web
     pictures = pictures or image_parts
     fetch = fetch or src.fetch_source
@@ -676,7 +679,7 @@ def build_grounded_graph(
         extra = ""
         if s.get("assumptions"):
             extra = "\nAssume: " + "; ".join(s["assumptions"])
-        sysmsg = (f"{BASE_SYSTEM}\n{now_line()}\nWrite a complete, direct draft answer to the latest request "
+        sysmsg = (f"{system_base}\n{now_line()}\nWrite a complete, direct draft answer to the latest request "
                   "(including any clarifications). Do not add citations, URLs, or a sources list; state facts plainly "
                   "so they can be checked afterwards. " + lang_rule(s) + extra
                   + (f"\n{FEEDBACK_RULE}" if s.get("feedback") else ""))
@@ -1099,7 +1102,7 @@ def build_grounded_graph(
                 elif c["status"] == "unverified":
                     rows.append(f"- (unchecked) {c['text']} {L['mark']}")
             sysmsg = (
-                f"{BASE_SYSTEM}\n{now_line()}\nWrite the final answer to the user's request using the draft and the "
+                f"{system_base}\n{now_line()}\nWrite the final answer to the user's request using the draft and the "
                 "checked claims. Rules: a (true) claim may be stated; end that sentence with its marker exactly as "
                 "given, e.g. [1]; never state a (false) claim — say what its source says instead, with that marker; "
                 f"keep (unchecked) claims only if useful and end them with \"{L['mark']}\"; never write the words "
@@ -1439,7 +1442,7 @@ def build_grounded_graph(
             rules += (" Sources marked kb: are the owner's own notes and documents: prefer them for questions about "
                       "the owner's own projects, setup and decisions.")
         mem = memory_prompt(s.get("memories") or [])
-        sysmsg = (f"{BASE_SYSTEM}\n{now_line()}\n{rules} " + lang_rule(s)
+        sysmsg = (f"{system_base}\n{now_line()}\n{rules} " + lang_rule(s)
                   + (" Plain text only, no markdown." if s.get("channel") == "line" else "")
                   + (" Keep it very short." if s.get("model") == "local_cpu" else "")
                   + (f" {concise}" if concise else "") + extra
@@ -1451,7 +1454,8 @@ def build_grounded_graph(
         if s.get("check_failures"):
             q += "\n\nYour previous answer failed these checks; fix them:\n- " + "\n- ".join(s["check_failures"])
         try:
-            body = await call(s, budget, "compose", sysmsg, [*msgs, HumanMessage(q)], answer_tokens, final=True)
+            body = await call(s, budget, "compose", sysmsg, [*msgs, await with_pictures(s, q)], answer_tokens,
+                              final=True)
         except Exhausted:
             body = ""
         body = re.sub(r"<think>.*?</think>", "", body, flags=re.S).strip()
@@ -1806,7 +1810,7 @@ def build_grounded_graph(
         else:
             rules = ("No store listing matched. Say so in one or two sentences and suggest how to adjust (budget, "
                      "keywords, item type). Do not name or invent specific products.")
-        sysmsg = (f"{BASE_SYSTEM}\n{now_line()}\nYou are a shopping assistant for a shopper in Taiwan. {rules} "
+        sysmsg = (f"{system_base}\n{now_line()}\nYou are a shopping assistant for a shopper in Taiwan. {rules} "
                   + lang_rule(s) + (" Plain text only, no markdown." if s.get("channel") == "line" else ""))
         q = (f"Request (with clarifications):\n{s['question']}\n\nNeeds: {json.dumps(slots, ensure_ascii=False)}"
              + (f"\nAssume: {'; '.join(s['assumptions'])}" if s.get("assumptions") else "")

@@ -237,7 +237,7 @@ media:
   line_text_wait_s: 15                # LINE sends photo and question separately: a file-only run waits this long for a text
   line_follow_s: 60                   # a text within this time of a LINE file is about it (later: re-attached, cached)
   max_jobs: 2
-  vision_model: qwen3.5:9b            # Ollama; vision verified (§17)
+  vision_model: qwen3.5-abliterated:9b  # Ollama, = LOCAL_MODEL; vision verified (§17)
   default_prompts:                    # when only a file is sent
     image: 請說明這張圖片的內容。
     video: 請摘要這段影片的內容。
@@ -289,11 +289,11 @@ line_group:
   extract_timeout_s: 120
   media_wait_s: 15             # a cue waits this long for pictures/voice still being read
   deadline_s: 35               # the reply token lasts about a minute; past this a short "too slow" reply
-  max_search_rounds: 2         # including the search every non-skipped question gets first
-  answer_tokens: 800
+  graph_active_s: 25           # the grounded graph's time budget (grounding.per_turn.max_active_s), inside deadline_s
+  compose_reserve_s: 10        # of which research leaves this much for the answer
+  fetch_timeout_s: 8           # per page read; a slower page is skipped
   cloud_model: cloud_fast      # GPU FREE: the router's tier (cloud_strong → this); not FREE: this. Only under cloud_usd_daily
   cloud_usd_daily: 0.5         # all groups together, per day (UTC, like budgets_usd_daily); then local_cpu
-  cpu_answer_tokens: 300       # local_cpu is slow: short answers, at most one search round
   search:
     brave_max_month: 500       # this month's Brave count (all callers) at or above this → SearXNG only
 

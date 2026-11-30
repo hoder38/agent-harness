@@ -252,7 +252,7 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      LOCAL_MODEL: ${LOCAL_MODEL:-ollama_chat/qwen3.5:9b}
+      LOCAL_MODEL: ${LOCAL_MODEL:-ollama_chat/qwen3.5-abliterated:9b}
       CLOUD_FAST_MODEL: ${CLOUD_FAST_MODEL:?}
       CLOUD_STRONG_MODEL: ${CLOUD_STRONG_MODEL:?}
       REDIS_URL: redis://:${REDIS_PASSWORD:?}@agent-redis:6379/0
@@ -286,7 +286,7 @@ services:
     networks: [agent, egress, sandbox]
 
   searxng:                                   # backup web search: JSON API on the agent network only; its engines
-    image: searxng/searxng:latest            # (google, duckduckgo, bing, yahoo) are reached through squid :4750 (allowlist)
+    image: searxng/searxng:latest            # (yahoo, wikipedia) are reached through squid :4750 (allowlist)
     volumes: ["./config/searxng/settings.yml:/etc/searxng/settings.yml:ro"]
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:-agent-harness-internal-only}   # no sessions or public access; any value works

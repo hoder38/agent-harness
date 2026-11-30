@@ -1,11 +1,15 @@
-# SearXNG as the backup for Brave (ARCHITECTURE.md §12a). JSON only, no public access, four engines.
+# SearXNG as the backup for Brave (ARCHITECTURE.md §12a). JSON only, no public access, Yahoo + Wikipedia. Dropped 2026-11-30:
+# Bing (unrelated pages for Chinese queries), Google (suspended), DuckDuckGo (CAPTCHAs); Startpage and Mojeek are
+# `inactive` upstream (proof-of-work CAPTCHA) and never load; search.brave.com answers 429 and
+# Qwant 403 (error_code 50) to this IP.
 use_default_settings:
   engines:
-    keep_only: [google, duckduckgo, bing, yahoo]
+    keep_only: [yahoo, wikipedia]
 
 general:
   instance_name: agent-harness-search
   enable_metrics: false
+  contact_url: https://github.com/hoder38/agent-harness   # the wikipedia engine refuses to start without one (User-Agent)
 
 search:
   formats: [json]
@@ -31,23 +35,14 @@ outgoing:
     all://: http://egress-proxy:4750   # strict allowlist; engines not in config/egress-allowlist.txt are blocked
 
 engines:
-  - name: google
-    engine: google
-    shortcut: go
-    timeout: 3.0
-    disabled: false
-  - name: duckduckgo
-    engine: duckduckgo
-    shortcut: ddg
-    timeout: 3.0
-    disabled: false
-  - name: bing
-    engine: bing
-    shortcut: bi
-    timeout: 3.0
-    disabled: false
   - name: yahoo
     engine: yahoo
     shortcut: yh
     timeout: 3.0
+    disabled: false
+  - name: wikipedia
+    engine: wikipedia
+    shortcut: wp
+    timeout: 5.0            # its REST API through squid often needs more than 3 s
+    display_type: [list]    # a normal result (the default infobox is not in `results`)
     disabled: false

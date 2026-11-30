@@ -7,12 +7,8 @@ api.tavily.com
 serpapi.com
 # SearXNG backup search engines (searxng container, via the strict port). Add an engine here and in
 # config/searxng/settings.yml together.
-.google.com
-.bing.com
 .search.yahoo.com
-html.duckduckgo.com
-duckduckgo.com
-links.duckduckgo.com
+.wikipedia.org
 # LLM providers
 api.openai.com
 api.anthropic.com

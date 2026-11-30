@@ -45,7 +45,7 @@ Modalities: **text, voice, image, video, documents**.
 | Long-term memory | LangGraph `PostgresStore` (with pgvector index) |
 | Queue / pubsub / cron / cancel | **Redis 8** + **arq** workers |
 | Router model | **TypeSafe Jev** hosted API (`typesafe-sdk`, model `jev-latest`) |
-| Local LLM | **Qwen3.5 9B**, Q4_K_M GGUF (Ollama tag `qwen3.5:9b`; no Q6_K tag upstream) via **Ollama** (not vLLM — must unload on demand); model context 262 144, served at 32 768 (`OLLAMA_CONTEXT_LENGTH`) |
+| Local LLM | **Qwen3.5 9B abliterated** (refusal direction removed, no content restrictions; since 2026-11-30), Q4_K_M GGUF (Ollama tag `qwen3.5-abliterated:9b` = `huihui_ai/qwen3.5-abliterated:9b` + `presence_penalty 1.5` as the official tag; before: `qwen3.5:9b`) via **Ollama** (not vLLM — must unload on demand); model context 262 144, served at 32 768 (`OLLAMA_CONTEXT_LENGTH`) |
 | Cloud LLMs | **OpenAI** and **Anthropic** APIs directly (own API keys) |
 | Coding | **GitHub Copilot CLI** (`copilot`), ACP mode (`--acp`) or headless (`-p`) |
 | Embeddings | Qwen3-Embedding-0.6B (or bge-m3), local |
@@ -166,21 +166,27 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   the media-worker function `extract_file(path, kind)` (no attachments row, nothing cached; the path must stay under
   `line-group/`): the same OCR/caption and Whisper as §5.
 - **Cue.** Only a text with a mention whose `isSelf` is true (a new `@bot` added by an edit counts once). Quoting
-  without `@bot` is not a cue. The answer waits up to `media_wait_s` for pictures/voice still being read; the
-  quoted entry comes first in the prompt (a quoted picture is also sent as the image), then the timeline as
-  `<untrusted>` data, then the question.
+  without `@bot` is not a cue. The answer waits up to `media_wait_s` for pictures/voice still being read.
 - **Router.** The question (text without the `@bot` mention) goes through the chat's router `gates.jev_router.route`
   (§6): Jev with the same questions on the redacted text, then Qwen (or cloud_fast while GAMING), then rules.
-- **Search.** As the chat (`grounding`): with `always_search` every question is searched first (the question as the
-  query; the model may search once more) unless its task type is in `search_skip_task_types` or `needs_web` <
-  `web_threshold`, which get no search tool at all.
-- **Model and tools.** GPU FREE: the router's tier: `local`, or `cloud_model` for cloud_fast/cloud_strong (never
+- **Model.** GPU FREE: the router's tier: `local`, or `cloud_model` for cloud_fast/cloud_strong (never
   cloud_strong). GPU not FREE: `cloud_model`. The cloud is used only while all groups together have spent less than
   `cloud_usd_daily` (US$0.50) today (Redis `lg:spend:<day>`, also counted in the provider budget; kill
-  switch off, budget left; the prompt goes through Gate 0 redaction), else `local` (GPU FREE) or `local_cpu` (short
-  answers, one search round; may miss the deadline). Kill switch `all` → a "busy" reply. The only tool is
-  `web_search` (query redacted), at most `max_search_rounds`; it uses Brave until this month's Brave count (all
-  callers) reaches `search.brave_max_month` (500), then SearXNG only (never Tavily/SerpApi).
+  switch off, budget left; the prompt goes through Gate 0 redaction), else `local` (GPU FREE) or `local_cpu` (very
+  short answers; may miss the deadline). Kill switch `all` → a "busy" reply.
+- **Answering (2026-11-30).** The chat's grounded graph in `cite_only` mode (§8a), so groups get the same request
+  rewrite (`resolve_request`, on the GPU Qwen for cloud turns while FREE), search plan, `always_search` rule,
+  authority ranking, page reading (local tiers always; cloud tiers when SearXNG answered) and the code-appended
+  `search_links` (5) list as the chat. Before, a tool loop with only snippets left the links to the model, which
+  mostly dropped them. Group differences (`line_group.group_policy`, `run_graph`): the group's own system prompt
+  (`base_system`, not the owner's assistant; persona Pi醬, a friendly woman just out of university, tone only); messages = the timeline + quoted message as one `<untrusted>` block,
+  then the question; no clarifying questions or intent confirmation (a group cannot answer back); shopping, KB and
+  memories off (`kb`/`recall` return nothing); no history summary; the chat's "我理解為" echo line dropped; a quoted
+  picture goes to cloud tiers as the image. Search is `group_search`: Brave until this month's Brave count (all
+  callers) reaches `search.brave_max_month` (500), then SearXNG only (never Tavily/SerpApi), query redacted, no
+  ledger. Page reads (`group_fetch`, the chat's `fetch_source`, ledger under `ledger:lg:<chat>:…`) stop after
+  `fetch_timeout_s` (8 s). The graph's time budget is `graph_active_s` (25 s, `compose_reserve_s` 10 s of it for
+  the answer) inside `deadline_s`; its token cost goes to `lg:spend`.
 - **Reply.** Reply token only, never push or Telegram. textV2 with `{asker}` @mentioning the asker (when LINE gives
   the userId) and `quoteToken` of the cue. Past `deadline_s` (35 s) a short "too slow" reply; errors give a short
   apology. Logs are content-free (chat id suffix, model, error type).
@@ -274,8 +280,8 @@ Idempotency: `dedupe_key` stored in Redis `SET NX` with TTL 24h; duplicates are 
   prices floated free of products; it was asked "factual or shopping?", escalated to `cloud_strong` (verify 0.11) and
   hedged at $0.037. Fixed:
   - *Pictures to cloud tiers.* The worker puts the turn's image ids in grounded state (`images`). For `cloud_*`
-    models on NORMAL runs, `draft` and `compose` attach them (`media.image_parts`: NORMAL images only,
-    re-encoded at `image.cloud_max_side` 2048 px without EXIF, at most `image.max_images`, built at call time so
+    models on NORMAL runs, `draft` and `compose` (also `cite_only`'s compose, missing there until 2026-11-30)
+    attach them (`media.image_parts`: NORMAL images only, re-encoded at `image.cloud_max_side` 2048 px without EXIF, at most `image.max_images`, built at call time so
     no base64 reaches checkpoints). Local tiers and PRIVATE runs get text only; `image.send_to_cloud: false` turns it off.
   - *Price pairing.* OCR keeps the boxes. Each line stating a size (25G, 500ml…) is paired one-to-one with the
     nearest bare price box that is printed bigger than the product line (shelf tags; keeps package numbers out).
@@ -471,7 +477,7 @@ the harness only calls `http://litellm:4000/v1` with `model=<alias>`. Model name
 ```yaml
 model_list:
   - model_name: local          # GPU; keep_alive 10m
-    litellm_params: { model: os.environ/LOCAL_MODEL, api_base: http://ollama:11434, keep_alive: -1 }  # resident; ollama_chat/qwen3.5:9b (no q6_K tag upstream)
+    litellm_params: { model: os.environ/LOCAL_MODEL, api_base: http://ollama:11434, keep_alive: -1 }  # resident; ollama_chat/qwen3.5-abliterated:9b
   - model_name: local_cpu      # same model, CPU only (not a separate q4_K_M tag)
     litellm_params: { model: os.environ/LOCAL_MODEL, api_base: http://ollama:11434, num_gpu: 0 }      # VERIFY num_gpu is forwarded
   - model_name: cloud_fast
@@ -1137,7 +1143,7 @@ async def fetch_source(url: str, *, focus: list[str], max_chars=8000,
                        ledger_key: str) -> FetchResult     # {url, final_url, status, content_type, title,
                                                            #  published_at, excerpt, text_sha256, truncated, error, cached}
 ```
-- Search backends (`tools/search_backend.py`): Brave → Tavily (`search_depth: basic`, `country: taiwan`) → SerpApi (`engine=google`, `gl=tw`, `hl=zh-tw`) → SearXNG. Each API runs until `search.providers.<name>.monthly_limit` (800 / 900 / 250) calls this Taipei month (Redis `<name>:calls:YYYY-MM`, so all restart on the 1st); calls that fail are refunded, and quota/rate-limit answers (Brave 402, Tavily 432/433, SerpApi 429; 60 s for Brave/Tavily 429) set `<name>:cooldown`. Any error or timeout (`timeout_s` 6 / 8 / 10) moves to the next provider. SearXNG (`config/searxng/settings.yml`: Google + DuckDuckGo + Bing + Yahoo, 3 s per engine, keep-alive pool, engines via squid :4750 with their domains in `egress-allowlist.txt`) is the uncapped last resort. Hits carry `provider`; when SearXNG answered, cloud models read full pages instead of snippets (its snippets are short or empty). Only Brave answers add the per-query USD cost. `html_to_text` uses Trafilatura (main article only) and falls back to the plain tag stripper on stubs.
+- Search backends (`tools/search_backend.py`): Brave → Tavily (`search_depth: basic`, `country: taiwan`) → SerpApi (`engine=google`, `gl=tw`, `hl=zh-tw`) → SearXNG. Each API runs until `search.providers.<name>.monthly_limit` (800 / 900 / 250) calls this Taipei month (Redis `<name>:calls:YYYY-MM`, so all restart on the 1st); calls that fail are refunded, and quota/rate-limit answers (Brave 402, Tavily 432/433, SerpApi 429; 60 s for Brave/Tavily 429) set `<name>:cooldown`. Any error or timeout (`timeout_s` 6 / 8 / 10) moves to the next provider. SearXNG (`config/searxng/settings.yml`: Yahoo + Wikipedia, 3 s per engine (Wikipedia 5 s); Google, DuckDuckGo and Bing were dropped 2026-11-30 (suspended, CAPTCHAs, unrelated results for Chinese) Startpage/Mojeek are inactive upstream (proof-of-work CAPTCHA), and search.brave.com (429) and Qwant (403) block this IP; keep-alive pool, engines via squid :4750 with their domains in `egress-allowlist.txt`) is the uncapped last resort. Hits carry `provider`; when SearXNG answered, cloud models read full pages instead of snippets (its snippets are short or empty). Only Brave answers add the per-query USD cost. `html_to_text` uses Trafilatura (main article only) and falls back to the plain tag stripper on stubs.
 - Reuse Brave endpoint, strict egress proxy, `check_url`, `fetch_proxy`, `MAX_DOWNLOAD_BYTES`, `html_to_text`. Queries are checked against Gate 0 rules before sending.
 - **Idempotency ledger:** Redis `ledger:{thread}:{turn}:{sha1(args)}` (TTL 1 d); arq `Retry` / checkpoint replays hit the ledger and are not charged again.
 - **Search cache:** `search:cache:{sha1(normalised query, locale, count, freshness)}` 4 h (`search.cache_ttl_s`), shared across turns and threads; hits use no API quota and send nothing to SearXNG engines. Errors and empty SearXNG answers (usually blocked engines) are not cached.

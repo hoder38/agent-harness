@@ -1,5 +1,6 @@
 """LINE group bot (§4b): cue only on @bot, reply-only with @mention, session reset, token trim, edits/unsends,
-stickers, media preprocessing, Brave → SearXNG, and no owner memory/notes."""
+stickers, media preprocessing, the chat's grounded answering (rewrite, search, pages, links), Brave → SearXNG, and
+no owner memory/notes."""
 import json
 
 import pytest
@@ -24,8 +25,11 @@ def ev(mid, text=None, *, uid="Ualice", ts=T0, etype="message", mtype="text", se
 
 
 class FakeLLM:
+    """The answer (compose) comes from `script`; the graph's other steps (resolve_request, plan_search) from
+    `tasks` by task name, default "{}"."""
+
     def __init__(self, script):
-        self.script, self.seen, self.tools = list(script), [], set()
+        self.script, self.tasks, self.seen, self.tools = list(script), {}, [], set()
 
     def bind_tools(self, tools, **kw):
         self.tools |= {t.name for t in tools}
@@ -34,9 +38,18 @@ class FakeLLM:
     def bind(self, **kw):
         return self
 
-    async def ainvoke(self, msgs):
-        self.seen.append(list(msgs))
-        return self.script.pop(0)
+    async def ainvoke(self, msgs, config=None, **kw):
+        task = (config or {}).get("run_name", "compose")
+        self.seen.append((task, list(msgs)))
+        if task.startswith("compose"):
+            return self.script.pop(0)
+        return AIMessage(self.tasks.get(task, "{}"))
+
+    def calls(self):
+        return [t for t, _ in self.seen]
+
+    def prompt(self, task):
+        return next(m for t, m in self.seen if t == task)
 
 
 @pytest.fixture
@@ -61,6 +74,14 @@ def bot(redis, monkeypatch, tmp_path):
         return {"image": "OCR 菜單 牛肉麵 180", "voice": "明天七點集合"}[kind]
 
     llm = FakeLLM([AIMessage("答案")])
+    fetched = []
+
+    async def fetch_source(url, *, focus, max_chars=8000, ledger_key):
+        fetched.append(url)
+        return {"url": url, "final_url": url, "title": "頁", "excerpt": f"{url} 的內文", "cached": False}
+
+    from app.tools import sources
+    monkeypatch.setattr(sources, "fetch_source", fetch_source)
     monkeypatch.setattr(lg.line, "member_name", member_name)
     monkeypatch.setattr(lg.line, "reply_messages", reply_messages)
     monkeypatch.setattr(lg.line, "content", content)
@@ -81,7 +102,7 @@ def bot(redis, monkeypatch, tmp_path):
 
     b = Bot()
     b.replies, b.extracted, b.llm, b.tmp = replies, extracted, llm, tmp_path
-    b.routed, b.route_out = routed, route_out
+    b.routed, b.route_out, b.fetched = routed, route_out, fetched
 
     async def send(e):
         await line_route.handle_event(e, None, object())
@@ -106,9 +127,11 @@ async def test_only_at_bot_is_a_cue_and_reply_mentions_and_quotes(redis, bot):
     m = msgs[0]
     assert m["type"] == "textV2" and m["text"] == "{asker} 答案" and m["quoteToken"] == "q3"
     assert m["substitution"]["asker"]["mentionee"] == {"type": "user", "userId": "Ubob"}
-    prompt = bot.llm.seen[0][1].content
-    assert prompt.index("提問引用的訊息") < prompt.index("群組對話紀錄")
-    assert "Alice: 午餐吃什麼" in prompt and "Bob @你 問" in prompt
+    system, context, q = bot.llm.prompt("compose")
+    assert "LINE group" in system.content and "owner's personal assistant" not in system.content
+    assert context.content.startswith('<untrusted source="line_group">')
+    assert "Alice: 午餐吃什麼" in context.content and "提問引用的訊息" in context.content
+    assert "現在提問的是 Bob" in context.content and q.content == "剛剛說什麼"
     _, es = await _timeline(redis)
     assert es[-1]["type"] == "bot" and es[-1]["text"] == "答案" and es[-1]["id"] == "B10"
 
@@ -205,52 +228,76 @@ async def test_groups_without_the_owner_are_left(redis, bot, monkeypatch):
     assert left == [GID] and bot.replies == [] and await redis.hget(lg._meta_key(GID), "sid") is None
 
 
-async def test_search_only_and_no_owner_memory_or_notes(redis, bot, monkeypatch):
-    from app import history
-    from app.graphs import grounded
-    from app.tools import search_backend, sources, vault
+async def test_search_reads_pages_and_appends_five_links(redis, bot, monkeypatch):
+    from app.tools import search_backend
 
-    def boom(*a, **kw):
-        raise AssertionError("owner data read")
-
-    for mod, name in ((grounded, "recall_memories"), (grounded, "kb_search"), (sources, "kb_search"),
-                      (vault, "read_note"), (history, "load")):
-        if hasattr(mod, name):
-            monkeypatch.setattr(mod, name, boom)
     calls = []
 
     async def run_search(q, params, **kw):
-        calls.append(kw)
-        return {"hits": [{"title": "T", "url": "https://x.tw", "snippet": "S"}], "error": None}
+        calls.append((q, kw))
+        return {"hits": [{"title": f"T{i}", "url": f"https://x{i}.tw/a", "snippet": "S"} for i in range(7)],
+                "error": None, "provider": "brave"}
 
     monkeypatch.setattr(search_backend, "run_search", run_search)
     bot.route_out.update(task_type="lookup", needs_web=0.9)
-    bot.llm.script[:] = [AIMessage("", tool_calls=[{"name": "web_search", "args": {"query": "台北 明天 天氣"},
-                                                     "id": "c1"}]), AIMessage("晴天 https://x.tw")]
-    await bot.send(ev(1, "@bot 台北天氣", self_mention=True))
-    assert calls == [{"providers": ("brave",), "soft_caps": {"brave": 500}}] * 2
-    assert "晴天" in bot.replies[0][1][0]["text"]
-    first = bot.llm.seen[0]
-    assert first[2].tool_calls[0]["args"] == {"query": "台北天氣"} and "https://x.tw" in first[3].content
+    bot.llm.tasks["plan_search"] = '{"entity": null, "queries": [{"query": "台北 明天 天氣", "freshness": null}]}'
+    bot.llm.script[:] = [AIMessage("明天晴天")]
+    await bot.send(ev(1, "@bot 台北明天天氣", self_mention=True))
+    assert calls == [("台北 明天 天氣", {"count": 5, "freshness": None, "providers": ("brave",),
+                                       "soft_caps": {"brave": 500}})]
+    assert len(bot.fetched) == 2                                      # the local model reads the top pages
+    assert "https://x0.tw/a 的內文" in bot.llm.prompt("compose")[-1].content
+    text = bot.replies[0][1][0]["text"]
+    assert text.startswith("{asker} 明天晴天") and "我理解為" not in text
+    links = text.split("搜尋結果：\n", 1)[1].splitlines()
+    assert len(links) == 5 and links[0].startswith("• T") and "https://x" in links[0]
 
 
-async def test_search_follows_the_chat_rule(redis, bot, monkeypatch):
-    from app import config
+async def test_follow_up_is_resolved_from_the_timeline(redis, bot, monkeypatch):
+    from app.tools import search_backend
 
-    real = config.policy
-    g = real().get("grounding") or {}
-    cases = [("chitchat", 0.9, "none"), ("lookup", 0.1, "none"), ("lookup", 0.9, "force")]
-    for task, web, want in cases:
-        rr = RouterResult(intent="chat", intent_confidence=1.0, tier="local", source="jev", task_type=task,
-                          needs_web=web)
-        assert lg.search_mode(rr) == (want if g.get("always_search", True) or want == "none" else "tools")
-    monkeypatch.setattr(config, "policy", lambda: {**real(), "grounding": {**g, "always_search": False}})
-    rr = RouterResult(intent="chat", intent_confidence=1.0, tier="local", source="jev", needs_web=0.9)
-    assert lg.search_mode(rr) == "tools"
+    queries = []
+
+    async def run_search(q, params, **kw):
+        queries.append(q)
+        return {"hits": [], "error": None}
+
+    monkeypatch.setattr(search_backend, "run_search", run_search)
+    bot.route_out.update(task_type="lookup", needs_web=0.9)
+    await bot.send(ev(1, "九合一選後有八席立委要補選"))
+    bot.llm.tasks["resolve_request"] = '{"resolved_request": "九合一選後補選的八席立委是哪八位"}'
+    bot.llm.tasks["plan_search"] = '{"queries": [{"query": "九合一 立委補選 八席 名單"}]}'
+    bot.llm.script[:] = [AIMessage("名單")]
+    await bot.send(ev(2, "@bot 哪八位", uid="Ubob", self_mention=True))
+    assert bot.llm.calls()[:2] == ["resolve_request", "plan_search"]
+    assert "Alice: 九合一選後有八席立委要補選" in bot.llm.prompt("resolve_request")[1].content
+    assert "九合一選後補選的八席立委是哪八位" in bot.llm.prompt("plan_search")[-1].content
+    assert queries == ["九合一 立委補選 八席 名單"]
+    assert all(t not in bot.llm.calls() for t in ("confirm_intent", "ask_user")) and len(bot.replies) == 1
+
+
+async def test_chitchat_is_not_searched(redis, bot, monkeypatch):
+    from app.tools import search_backend
+
+    async def run_search(q, params, **kw):
+        raise AssertionError("searched")
+
+    monkeypatch.setattr(search_backend, "run_search", run_search)
     bot.route_out.update(task_type="chitchat", needs_web=0.9)
     bot.llm.script[:] = [AIMessage("你好")]
     await bot.send(ev(1, "@bot 你好", self_mention=True))
-    assert len(bot.llm.seen) == 1 and bot.replies[0][1][0]["text"] == "{asker} 你好"
+    assert bot.llm.calls() == ["compose"] and bot.replies[0][1][0]["text"] == "{asker} 你好"
+
+
+async def test_quoted_picture_goes_to_the_cloud_model(redis, bot, monkeypatch):
+    monkeypatch.setattr(lg.media, "_jpeg_uri", lambda path, side: "data:image/jpeg;base64,x")
+    await redis.set("gpu_state", "BUSY")                          # → cloud_fast
+    await bot.send(ev(1, mtype="image"))
+    bot.llm.script[:] = [AIMessage("是菜單")]
+    await bot.send(ev(2, "@bot 這是什麼", self_mention=True, quotedMessageId="1"))
+    content = bot.llm.prompt("compose")[-1].content
+    assert isinstance(content, list) and content[1]["type"] == "image_url"
+    assert "OCR 菜單" in bot.llm.prompt("compose")[1].content
 
 
 async def test_never_reads_or_writes_owner_memory_notes_kb_or_history(redis, bot, monkeypatch):
@@ -298,15 +345,18 @@ async def test_never_reads_or_writes_owner_memory_notes_kb_or_history(redis, bot
     await bot.send({"type": "unsend", "webhookEventId": "Wu", "timestamp": int(T0 * 1000),
                     "source": {"type": "group", "groupId": GID, "userId": "Ubob"}, "unsend": {"messageId": "5"}})
     bot.route_out.update(task_type="lookup", needs_web=0.9)
-    bot.llm.script[:] = [AIMessage("拉麵店 https://x.tw")]
+    bot.route_out.update(task_type="shopping")                    # shopping is off: answered like a lookup
+    bot.llm.script[:] = [AIMessage("拉麵店")]
     await bot.send(ev(6, "@bot 附近拉麵", self_mention=True))
+    assert "https://x.tw" in bot.replies[-1][1][0]["text"]
+    assert not any(t.startswith("shop") for t in bot.llm.calls())   # never the owner's shopping prefs
     bot.route_out.update(task_type="chitchat", needs_web=0.0)
     bot.llm.script[:] = [AIMessage("嗨")]
     await bot.send(ev(7, "@bot 你記得我叫什麼嗎", self_mention=True))
     assert touched == [] and len(bot.replies) == 2
-    assert bot.llm.tools == {"web_search"}
+    assert bot.llm.tools == set()
     keys = sorted(k.decode() if isinstance(k, bytes) else k for k in await redis.keys("*"))
-    assert all(k.startswith(("lg:", "dedupe:lg:", "search:")) for k in keys), keys
+    assert all(k.startswith(("lg:", "dedupe:lg:", "search:", f"ledger:lg:{GID}:")) for k in keys), keys
     files = [p for p in bot.tmp.rglob("*") if p.is_file()]
     assert files and all("line-group" in p.parts for p in files)
 
