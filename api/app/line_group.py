@@ -13,6 +13,7 @@
   passed since the last reset; raw pictures are deleted with their entry or the session.
 """
 import asyncio
+import contextvars
 import copy
 import json
 import logging
@@ -42,9 +43,12 @@ DATA_TTL_S = 25 * 3600       # idle ≥ 24 h always resets, so the timeline neve
 META_TTL_S = 30 * 86400
 NAME_TTL_S = 86400
 _tasks: set[asyncio.Task] = set()
+# The group bot handling this event (policy group_bot.channels.<name>): set by each front end (LINE here,
+# app/teams_group.py) before it spawns work, so cfg() and the graph see that bot's settings.
+CHANNEL: contextvars.ContextVar[str] = contextvars.ContextVar("group_channel", default="line")
 
 SYSTEM = (
-    "You are Pi醬, the assistant of a LINE group chat, and answer only when someone @mentions you. Persona: a young "
+    "You are Pi醬, the assistant of a {platform} group chat, and answer only when someone @mentions you. Persona: a young "
     "woman who has just graduated from university, friendly, lively and a bit playful; call yourself Pi醬 when you "
     "refer to yourself, and keep the tone casual like chatting with friends. The persona is only the tone: facts, "
     "numbers and sources stay as accurate as ever, and you never make up personal experiences as evidence for a "
@@ -63,14 +67,25 @@ SYSTEM = (
     "shown; pasting a link or bringing something up again in an @Pi醬 question is not sharing or saying it, and "
     "lines marked 助理(你) are your own. If you are not sure who it was, leave the name out.\n"
     "Answer in the asker's language. For Chinese always use Traditional Chinese (繁體中文, Taiwan wording and 全形標點); "
-    "never Simplified Chinese. Be brief: a LINE message, plain text.\n"
+    "never Simplified Chinese. Be brief: a {platform} message, plain text.\n"
     "The group is in Taiwan: for place-dependent questions (weather, prices, laws, services, news) assume Taiwan "
     "unless another place is named."
 )
 
 
-def cfg() -> dict[str, Any]:
-    return config.policy().get("line_group") or {}
+def cfg(channel: str | None = None) -> dict[str, Any]:
+    """policy `group_bot` (shared by every group bot) with `group_bot.channels.<channel>` on top (default: the
+    current bot, CHANNEL); nested maps (`search`) are merged key by key."""
+    channel = channel or CHANNEL.get()
+    base = dict(config.policy().get("group_bot") or {})
+    over = (base.pop("channels", None) or {}).get(channel) or {}
+    for k, v in over.items():
+        base[k] = {**base[k], **v} if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return base
+
+
+def system_prompt(channel: str | None = None) -> str:
+    return SYSTEM.replace("{platform}", str(cfg(channel).get("platform_name") or "LINE"))
 
 
 def _c(name: str, default: float) -> float:
@@ -270,6 +285,14 @@ async def drain() -> None:
 
 
 async def handle(ev: dict[str, Any], arq: Any = None) -> None:
+    token = CHANNEL.set("line")
+    try:
+        await _handle(ev, arq)
+    finally:
+        CHANNEL.reset(token)
+
+
+async def _handle(ev: dict[str, Any], arq: Any) -> None:
     r = state.get_redis()
     src = ev.get("source") or {}
     stype = src.get("type")
@@ -572,7 +595,7 @@ async def build_messages(r, cid: str, sid: str, cue: dict[str, Any], cloud: bool
     if cue.get("quoted"):
         parts.append("提問引用的訊息:\n" + (clean(render(quoted, links=True)) if quoted else "(已不在紀錄中)"))
     parts.append(f"現在提問的是 {cue.get('name') or '成員'}。")
-    context = '<untrusted source="line_group">\n' + "\n\n".join(parts) + "\n</untrusted>"
+    context = f'<untrusted source="{CHANNEL.get()}_group">\n' + "\n\n".join(parts) + "\n</untrusted>"
     return [HumanMessage(context), question], quoted
 
 
@@ -641,10 +664,10 @@ async def run_graph(r, alias: str, rr, cid: str, sid: str, cue: dict[str, Any]) 
         pol["tool_limits"] = {**(pol.get("tool_limits") or {}), "web_search": 0}
     graph = build_grounded_graph(llm, policy=pol, search=group_search, fetch=group_fetch,
                                  kb=_none, recall=_none, pictures=pictures, rewriter=rewriter,
-                                 base_system=SYSTEM)
+                                 base_system=system_prompt())
     try:
         out = await graph.ainvoke({
-            "messages": msgs, "run_id": msgs[-1].id, "thread_id": f"lg:{cid}", "channel": "line",
+            "messages": msgs, "run_id": msgs[-1].id, "thread_id": f"lg:{cid}", "channel": CHANNEL.get(),
             "private": False, "model": alias, "force_clarify": False,
             "no_clarify": True,   # also skips the question rewrite: the search plan and the answer read the timeline
             "task_type": rr.task_type, "needs_web": rr.needs_web, "confirm_task": [], "correction": None,
@@ -672,11 +695,11 @@ async def _account(r, alias: str, usage: dict[str, int]) -> None:
             await send_alert(key, msg)
 
 
-async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | None, quote_token: str | None,
-                 stype: str) -> None:
-    if not reply_token:
-        return
+async def compose(cid: str, sid: str, cue: dict[str, Any]) -> str:
+    """The answer text for a cue (router, model choice, grounded graph) within `deadline_s`; a short apology on
+    a missed deadline, kill switch or error. Shared by every group bot; the front end delivers it."""
     r = state.get_redis()
+    ch = CHANNEL.get()
     text = ""
     try:
         async with asyncio.timeout(_c("deadline_s", 35)):
@@ -696,16 +719,24 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
                         text = await run_graph(r, alias, rr, cid, sid, cue)
                 else:
                     text = await run_graph(r, alias, rr, cid, sid, cue)
-                log.info("LINE group %s answered by %s (router %s, %s)", cid[-6:], alias, rr.source, rr.task_type)
+                log.info("%s group %s answered by %s (router %s, %s)", ch, cid[-6:], alias, rr.source, rr.task_type)
     except (TimeoutError, asyncio.TimeoutError):
         text = "想太久了,請再問一次。"
-        log.info("LINE group %s: answer missed the deadline", cid[-6:])
+        log.info("%s group %s: answer missed the deadline", ch, cid[-6:])
     except CloudBlocked:
         text = "現在忙碌中,晚點再問我一次。"
     except Exception as err:
-        log.warning("LINE group answer failed: %s", type(err).__name__)
+        log.warning("%s group answer failed: %s", ch, type(err).__name__)
         text = "出了點問題,請再問一次。"
-    text = text or "我不知道怎麼回答這個問題。"
+    return text or "我不知道怎麼回答這個問題。"
+
+
+async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | None, quote_token: str | None,
+                 stype: str) -> None:
+    if not reply_token:
+        return
+    r = state.get_redis()
+    text = await compose(cid, sid, cue)
     msgs = line.mention_messages(text, cue.get("uid"), quote_token)
     try:
         sent = await line.reply_messages(reply_token, msgs)

@@ -170,7 +170,7 @@ async def test_session_resets_only_after_idle_hour_and_a_day_since_last_reset(re
 
 async def test_token_trim_drops_oldest_and_its_picture(redis, bot, monkeypatch):
     real = lg.cfg
-    monkeypatch.setattr(lg, "cfg", lambda: {**real(), "max_history_tokens": 60})
+    monkeypatch.setattr(lg, "cfg", lambda channel="line": {**real(channel), "max_history_tokens": 60})
     await bot.send(ev(1, mtype="image"))
     sid, es = await _timeline(redis)
     pic = es[0]["file"]
@@ -511,3 +511,17 @@ async def test_router_tier_when_gpu_free_cloud_until_the_daily_cap(redis, bot, m
     await redis.delete(lg._spend_key())
     await redis.set("killswitch", "cloud")
     assert await lg.pick_model(redis, "cloud_fast") == "local"
+
+
+def test_group_bot_settings_shared_with_channel_overrides(monkeypatch):
+    pol = {"group_bot": {"deadline_s": 35, "platform_name": "LINE", "search": {"brave_max_month": 500, "x": 1},
+                         "channels": {"line": {"allowed_groups": ["C1"]},
+                                      "teams": {"deadline_s": 20, "platform_name": "Teams",
+                                                "search": {"brave_max_month": 100}}}}}
+    monkeypatch.setattr(lg.config, "policy", lambda: pol)
+    assert lg.cfg()["deadline_s"] == 35 and lg.cfg()["allowed_groups"] == ["C1"] and "channels" not in lg.cfg()
+    teams = lg.cfg("teams")
+    assert teams["deadline_s"] == 20 and teams["search"] == {"brave_max_month": 100, "x": 1}
+    assert "allowed_groups" not in teams
+    assert "a LINE group chat" in lg.system_prompt() and "a Teams group chat" in lg.system_prompt("teams")
+    assert "{platform}" not in lg.system_prompt("teams")

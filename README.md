@@ -22,7 +22,12 @@ agent-scheduler: cron alert watcher (containers, queue age, budget) → LINE pus
      The 1:1 LINE chat with the agent is off (`line_owner_chat` in policy.yaml); notices go to Telegram.
      To use the bot in LINE groups, turn on "Allow bot to join group chats" in the LINE Official Account settings.
      It answers only when @mentioned, uses web search only and keeps nothing of yours (ARCHITECTURE.md §4b,
-     `line_group` in policy.yaml).
+     `group_bot` in policy.yaml, shared by all group bots; `group_bot.channels.line` for LINE-only settings).
+   - Teams group bot (optional, ARCHITECTURE.md §4b): create a single-tenant Azure Bot, add the Microsoft Teams
+     channel, set the messaging endpoint to `https://<host>/teams/messages`, and fill in `TEAMS_APP_ID`,
+     `TEAMS_APP_PASSWORD`, `TEAMS_TENANT_ID` and `TEAMS_OWNER_AAD_ID` (your Entra object id). Build the app package
+     with `integrations/teams/build.sh <TEAMS_APP_ID>` and upload `pi-chan-teams.zip` in Teams. Then add it to a
+     group chat or team.
 2. `docker compose up -d --build`
    - `agent-api`, `agent-worker`, `agent-worker-bg`, `agent-scheduler`, `vault-indexer` and `gpu-governor` all run
      the `agent-harness-api` image. After an API code change, recreate all six, not just api/worker

@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     line_api_base: str = "https://api.line.me"
     line_data_api_base: str = "https://api-data.line.me"   # message content (images, audio, files)
 
+    teams_app_id: str = ""                             # Azure Bot (Microsoft App ID); empty = /teams/messages off
+    teams_app_password: str = ""                       # its client secret
+    teams_tenant_id: str = ""                          # single-tenant bot's Entra tenant; empty = multi-tenant
+    teams_owner_aad_id: str = ""                       # the owner's Entra object id (group_bot allow: owner_member)
+
     telegram_bot_token: str = ""                       # §19 proactive notices (send-only)
     telegram_owner_chat_id: str = ""
     telegram_api_base: str = "https://api.telegram.org"
