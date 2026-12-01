@@ -20,6 +20,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from .. import state as rstate
+from .. import weather as weathermod
 from ..media import display_text as media_display
 from ..media import image_parts
 from ..gates.jev_router import TASK_LABELS
@@ -270,6 +271,8 @@ def claim_terms(claims: list[Claim]) -> list[str]:
 
 # ---------------------------------------------------------------- graph
 _SITE = re.compile(r"(?:\bOR\s+)?\bsite:(\S+)\s*(?:\bOR\b)?", re.I)
+_WX = re.compile(r"天氣|氣象|氣溫|溫度|下雨|降雨|雨量|預報|\b(?:weather|forecast|temperature|rain(?:fall|y)?)\b", re.I)
+_WX_NEWS = re.compile(r"颱風|警報|特報|豪雨|寒流|地震|災|新聞|typhoon|warning|alert|storm|news", re.I)
 
 
 def site_domains() -> list[str]:
@@ -297,6 +300,7 @@ def build_grounded_graph(
     kb: Callable[..., Awaitable[list[dict]]] | None = None,
     recall: Callable[..., Awaitable[list[dict]]] | None = None,
     pictures: Callable[[list[str]], Awaitable[list[dict]]] | None = None,
+    weather: Callable[..., Awaitable[str]] | None = None,
     clock: Callable[[], float] = time.time,
     max_turns: int = 20,
     summary: dict[str, Any] | None = None,
@@ -310,6 +314,7 @@ def build_grounded_graph(
     search = search or src.search_web
     pictures = pictures or image_parts
     fetch = fetch or src.fetch_source
+    weather = weather or weathermod.forecast
     products = products or shopmod.search_products
     rag_cfg = policy.get("rag") or {}
     kb = kb or (kb_search if rag_cfg.get("enabled") else _none)
@@ -352,6 +357,8 @@ def build_grounded_graph(
     snippet_models = set(g_cfg.get("snippet_models") or [])
     snippet_pages = int(g_cfg.get("snippet_pages", 6))
     search_links = int(g_cfg.get("search_links", 0))
+    weather_on = bool(g_cfg.get("weather_api", True))
+    weather_places = [p for p in (policy.get("brief") or {}).get("weather") or [] if p.get("name")]
     concise = concise_rule(policy)
     cite = bool(g_cfg.get("citations", True))  # false: sources are background only, no [n] or sources list
     answer_tokens = int((policy.get("answer_style") or {}).get("max_tokens", 400)) if concise else 1500
@@ -1217,6 +1224,42 @@ def build_grounded_graph(
         return wrapped
 
     # ------------------------------------------------------------ cite_only mode
+    def weather_targets(plan: dict) -> list[tuple[str, float, float]]:
+        """Places from the planner's `weather` list; a place the owner configured (brief.weather) uses its
+        exact coordinates, others the planner's estimate (Open-Meteo geocoding misses most Taiwanese towns)."""
+        out: list[tuple[str, float, float]] = []
+        items = plan.get("weather") if weather_on else None
+        for w in (items if isinstance(items, list) else [])[:2]:
+            if not isinstance(w, dict):
+                continue
+            name = str(w.get("place") or "").strip()[:60]
+            known = next((p for p in weather_places if name and (name in p["name"] or p["name"] in name)), None)
+            if known:
+                out.append((known["name"], float(known["lat"]), float(known["lon"])))
+                continue
+            try:
+                lat, lon = float(w["lat"]), float(w["lon"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if name and -90 <= lat <= 90 and -180 <= lon <= 180:
+                out.append((name, round(lat, 3), round(lon, 3)))
+        return out
+
+    async def weather_sources(targets: list[tuple[str, float, float]], first: int) -> dict[str, dict]:
+        got = await asyncio.gather(*(weather(n, la, lo) for n, la, lo in targets), return_exceptions=True)
+        out: dict[str, dict] = {}
+        today = datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y-%m-%d")
+        for (name, _, _), text in zip(targets, got):
+            if isinstance(text, BaseException) or not text:
+                log.warning("weather api failed for %s: %r", name, text)
+                continue
+            sid = f"s{first + len(out)}"
+            out[sid] = {"id": sid, "url": "https://open-meteo.com/", "final_url": "https://open-meteo.com/",
+                        "domain": "open-meteo.com", "title": f"Open-Meteo 天氣預報 {name}", "tier": auth.T1,
+                        "tier_reason": "weather API", "fetched_at": today, "published_at": today,
+                        "text_sha256": "", "excerpt": text[:cite_chars], "for_claims": [], "verified": False}
+        return out
+
     # Search, read a few pages, answer with [n] citations to pages actually read. No claim extraction or
     # quote checks, so no "Unverified" list; only the citation/URL check below.
     async def cite_research(s: GroundedState) -> dict[str, Any]:
@@ -1250,19 +1293,27 @@ def build_grounded_graph(
                    + "; ".join(so["title"] for so in kb_sources.values())
                    + ". If they are enough to answer, needs_web=false.") if kb_sources and not always_search else ""
         sites = site_domains()
+        home = weather_places[0]["name"] if weather_places else "Taipei"
+        wx_field = ', "weather": null' if weather_on else ""
+        wx_rule = (
+            "- weather: for weather questions (forecast, temperature, rain, will it rain, what to wear outside) "
+            "list up to 2 places as [{\"place\": \"name\", \"lat\": 25.03, \"lon\": 121.52}] with their approximate "
+            f"coordinates ({home} when no place is named); a weather API answers those, so queries may be [] "
+            "unless the request also needs news (typhoon or other warnings, damage). Otherwise null.\n"
+            if weather_on else "")
         if always_search:
             # Whether to search was decided before this call (router needs_web, task type, documents).
             task = ("Write at most 2 web search queries for the user's latest request. Search for facts about the "
                     "subject (names, people, dates, specifications) even when the request is a review, a rewrite or "
                     "advice.")
-            reply = '{"entity": "subject or null", "queries": [{"query": "...", "freshness": null}]}'
+            reply = '{"entity": "subject or null", "queries": [{"query": "...", "freshness": null}]' + wx_field + '}'
         else:
             task = ("Decide whether answering the user's latest request needs a web search (facts, numbers, dates, "
                     "prices, versions, news, specifications, anything that may have changed). Greetings, creative "
                     "writing, opinions, advice, maths and reasoning need none. If it does, write at most 2 search "
                     "queries.")
             reply = ('{"needs_web": true|false, "entity": "subject or null", '
-                     '"queries": [{"query": "...", "freshness": null}]}')
+                     '"queries": [{"query": "...", "freshness": null}]' + wx_field + '}')
         sysmsg = (
             f"{now_line()}\n{task}\n"
             "- Query 1: plain keywords, like a Google search, without site:.\n"
@@ -1270,6 +1321,7 @@ def build_grounded_graph(
             f"domain from this list: {', '.join(sites) or 'none'}. Write only the domain after site:, never a path.\n"
             "- Use the subject's keywords only; never put a guessed answer (numbers, dates, specs) in a query.\n"
             "- freshness: pd for weather, stock prices and today's news; pw for recent news; else null.\n"
+            + wx_rule +
             "The owner lives in Taiwan: for anything that depends on place (weather, prices, laws, shops, services, "
             "local news) assume Taiwan unless another place is named, and write Chinese queries in Traditional "
             "Chinese with Taiwanese terms.\n"
@@ -1285,13 +1337,19 @@ def build_grounded_graph(
             budget["exhausted"] = e.why
             return {"budget": budget, **base}
         plan = parse_json(raw) or {}
+        wx = weather_targets(plan)
         # The number/name heuristic overrides "no web" only when the owner's documents had nothing.
-        if not always_search and not plan.get("needs_web") and (kb_sources or s.get("attachments")
-                                                                 or not _FACT_HINT.search(s["question"])):
+        if not wx and not always_search and not plan.get("needs_web") and (kb_sources or s.get("attachments")
+                                                                         or not _FACT_HINT.search(s["question"])):
             return {"budget": budget, **base}
         entity = str(plan.get("entity") or "").strip() or None
         queries = [q for q in plan.get("queries") or [] if isinstance(q, dict) and str(q.get("query") or "").strip()]
-        queries = queries or [{"query": (entity or s["question"])[:200]}]
+        queries = queries or ([] if wx else [{"query": (entity or s["question"])[:200]}])
+        wx_sources = await weather_sources(wx, len(kb_sources) + 1) if wx else {}
+        if wx and not wx_sources and not queries:  # weather API down: search instead
+            queries = [{"query": f"{n} 天氣預報", "freshness": "pd"} for n, _, _ in wx]
+        if wx_sources:  # the forecast answers plain weather queries (local Qwen writes them anyway)
+            queries = [q for q in queries if _WX_NEWS.search(str(q["query"])) or not _WX.search(str(q["query"]))]
         hits: dict[str, dict] = {}
         searched = []
         ledger = f"{s.get('thread_id', '-')}:{s['turn_id']}"
@@ -1299,8 +1357,9 @@ def build_grounded_graph(
         planned = [(clean_query(str(q["query"]), sites)[:300],
                     q.get("freshness") if q.get("freshness") in ("pd", "pw", "pm", "py") else None) for q in planned]
         planned = [(t, fr) for t, fr in planned if t]
-        if planned:
-            get_stream_writer()({"search": [t for t, _ in planned]})  # the worker shows the queries to the owner
+        if planned or wx_sources:  # the worker shows the queries to the owner
+            get_stream_writer()({"search": [f"Open-Meteo: {n}" for n, _, _ in wx if wx_sources]
+                                 + [t for t, _ in planned]})
         # Parallel: three Brave queries take ~1 s, the same as one (2026-11-10).
         results = list(await asyncio.gather(*(search(t, count=5, freshness=fr, ledger_key=ledger)
                                               for t, fr in planned)))
@@ -1330,7 +1389,7 @@ def build_grounded_graph(
                                "official site" not in reason, len(ranked), h, tier, reason))
         ranked.sort(key=lambda x: x[:5])
         focus = [w for w in re.findall(r"[\w.+-]{3,}", s["question"])][:10] + re.findall(r"[\u3400-\u9fff]{2,6}", s["question"])[:6]
-        sources: dict[str, dict] = dict(kb_sources)
+        sources: dict[str, dict] = {**kb_sources, **wx_sources}
         todo = [(h, tier, reason) for *_, h, tier, reason in ranked]
         fetched: list[tuple[dict, str, str, dict]] = []
         # SearXNG snippets are short or empty, so a cloud model reads full pages when it answered any query.

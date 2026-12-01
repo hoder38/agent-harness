@@ -45,7 +45,7 @@ Modalities: **text, voice, image, video, documents**.
 | Long-term memory | LangGraph `PostgresStore` (with pgvector index) |
 | Queue / pubsub / cron / cancel | **Redis 8** + **arq** workers |
 | Router model | **TypeSafe Jev** hosted API (`typesafe-sdk`, model `jev-latest`) |
-| Local LLM | **Qwen3.5 9B abliterated** (refusal direction removed, no content restrictions; since 2026-11-30), Q4_K_M GGUF (Ollama tag `qwen3.5-abliterated:9b` = `huihui_ai/qwen3.5-abliterated:9b` + `presence_penalty 1.5` as the official tag; before: `qwen3.5:9b`) via **Ollama** (not vLLM — must unload on demand); model context 262 144, served at 32 768 (`OLLAMA_CONTEXT_LENGTH`) |
+| Local LLM | **Qwen3.5 9B Heretic** (refusals removed by Heretic ARA, KL 0.04, no content restrictions; since 2026-12-01), Q4_K_M GGUF + F16 vision mmproj (Ollama tag `qwen3.5-heretic:9b`, imported from `darrellbest/Qwen3.5-9B-Heretic-GGUF` with `RENDERER`/`PARSER qwen3.5` and the official tag's sampling incl. `presence_penalty 1.5`; README step 3. Before: `huihui_ai/qwen3.5-abliterated:9b` 2026-11-30, `qwen3.5:9b`. Same VRAM (6.16 GB `ollama ps`) and speed (~71 tok/s) as before; on 2026-12-01 it got a zh-TW fact right that huihui hallucinated) via **Ollama** (not vLLM — must unload on demand); model context 262 144, served at 32 768 (`OLLAMA_CONTEXT_LENGTH`) |
 | Cloud LLMs | **OpenAI** and **Anthropic** APIs directly (own API keys) |
 | Coding | **GitHub Copilot CLI** (`copilot`), ACP mode (`--acp`) or headless (`-p`) |
 | Embeddings | Qwen3-Embedding-0.6B (or bge-m3), local |
@@ -158,8 +158,10 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   deletes the timeline and `/files/line-group/<chat>/`. Entries: sender display name, time, text; stickers as
   their keywords (or message-sticker text); pictures as OCR + caption (`image_chars`); voice as the transcript
   (`voice_chars`; the audio file is deleted at once); video, files and locations are not kept. Bot replies are
-  stored under their `sentMessages[].id`, so quoting them works. Oldest entries go first past
-  `max_history_tokens` (12k, chars / 1.3), with their picture; only the newest `max_images` pictures stay on disk.
+  stored under their `sentMessages[].id`, so quoting them works. In the timeline a bot reply is shown without its
+  appended 「搜尋結果：」/「來源：」 links (`line_group.strip_links`, 2026-12-01: they cost context on every later
+  turn); a quoted bot reply keeps them. Oldest entries go first past
+  `max_history_tokens` (12k, chars / 1.3, counted without those links), with their picture; only the newest `max_images` pictures stay on disk.
 - **Edits and unsends.** `messageEdited` replaces the stored text (marked edited); `unsend` deletes the entry and
   its file (LINE asks that unsent content becomes unusable).
 - **Preprocessing.** Pictures and voice are downloaded to `/files/line-group/<chat>/<sid>/<msg id>` and read by
@@ -174,8 +176,8 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   `cloud_usd_daily` (US$0.50) today (Redis `lg:spend:<day>`, also counted in the provider budget; kill
   switch off, budget left; the prompt goes through Gate 0 redaction), else `local` (GPU FREE) or `local_cpu` (very
   short answers; may miss the deadline). Kill switch `all` → a "busy" reply.
-- **Answering (2026-11-30).** The chat's grounded graph in `cite_only` mode (§8a), so groups get the same request
-  rewrite (`resolve_request`, on the GPU Qwen for cloud turns while FREE), search plan, `always_search` rule,
+- **Answering (2026-11-30).** The chat's grounded graph in `cite_only` mode (§8a), so groups get the same search
+  plan (no request rewrite, see below), `always_search` rule,
   authority ranking, page reading (local tiers always; cloud tiers when SearXNG answered) and the code-appended
   `search_links` (5) list as the chat. Before, a tool loop with only snippets left the links to the model, which
   mostly dropped them. Group differences (`line_group.group_policy`, `run_graph`): the group's own system prompt
@@ -186,7 +188,37 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   callers) reaches `search.brave_max_month` (500), then SearXNG only (never Tavily/SerpApi), query redacted, no
   ledger. Page reads (`group_fetch`, the chat's `fetch_source`, ledger under `ledger:lg:<chat>:…`) stop after
   `fetch_timeout_s` (8 s). The graph's time budget is `graph_active_s` (25 s, `compose_reserve_s` 10 s of it for
-  the answer) inside `deadline_s`; its token cost goes to `lg:spend`.
+  the answer) inside `deadline_s`; its token cost goes to `lg:spend`. The system prompt says to answer only the
+  latest question: the timeline resolves references, earlier topics and the bot's own earlier replies are not retold. Who
+  said or shared something comes only from the name opening that line, written as shown (a link pasted into an
+  @Pi醬 question is not sharing it; 助理(你) lines are its own); when unsure, no name (2026-12-01: 「聊什麼」 credited
+  the Dcard link to the member who asked about it; 5 replays after the rule: the sharer named right 2×, wrong 1×,
+  names no longer transliterated).
+- **Timeline selection (`select_entries`, 2026-12-01).** A long multi-topic timeline made the 9B answer the wrong
+  topic, so not every entry goes to the model. Up to `context_full_max` (16) entries, or a question matching
+  `full_context_words` (聊什麼/總結/重點…) that quotes nothing: all of them. Else the newest `keep_recent` (8), the
+  quoted entry, and up to `top_k` (6) older member messages that the local reranker (`rag.embed.rerank`, 100 docs
+  per call, batches run concurrently, ~0.5 s for 240 entries) scores ≥ `min_score` (0.015) and ≥
+  `min_score_ratio` (0.2) × the best score against the question (+ the quoted text). Relevance on chat lines shifts
+  a lot with wording (adding 怎樣 moved the related ones 0.15 → 0.04), so recency is the floor. Kept entries stay
+  old → new with `(中略 N 則)` for gaps. If the reranker fails, recency only; never a cloud model. Bot replies other
+  than the newest and the quoted one are cut to `bot_reply_chars` (40) without links, and never reranked. Nothing is
+  stored and no memory is read.
+- **No question rewrite in groups (2026-12-01).** `run_graph` sets `no_clarify`, which also skips
+  `resolve_request`; the search plan (`search_history_turns`) and the answer read the selected timeline and the
+  question as asked. The 9B rewrite translated questions to English (the answer language follows the rewritten
+  question, so replies came in English), wrote answers instead of questions, and took subjects from unrelated chat.
+  Replay on the real groups, 3 runs each, with / without: 「剛剛大家在聊什麼」 3/3 / 3/3 (2.2 s / 1.1 s),
+  「台北市長選舉結果怎樣」 3/3 / 3/3, 「那他老公是誰」 1/3 / 3/3 (the rewrite made 他 into another member).
+- **Questions about a link (2026-12-01).** Links in the question, else in the quoted member message (not a bot
+  reply), up to `max_asked_links` (2), are read directly with `group_fetch` (`asked_link_chars` 6000). That page
+  block goes between the selected timeline and the question, with a rule that what the link says comes only from
+  the page; the timeline only explains the question (who shared it, which point). When every link was read, the
+  search planner decides as usual (Facebook / Instagram / Threads posts are read as link previews, see §12b); when
+  one cannot be read (Dcard 403 even in the browser, private posts) there is
+  no web search (`tool_limits.web_search: 0`), it is named as unreadable, and the model says so instead of
+  guessing. `group_search` drops URLs from queries (a URL query finds unrelated pages). Before, the URL went into a
+  Brave query, Dcard returned 403, and the answer was made up from other topics and the bot's own earlier reply.
 - **Reply.** Reply token only, never push or Telegram. textV2 with `{asker}` @mentioning the asker (when LINE gives
   the userId) and `quoteToken` of the cue. Past `deadline_s` (35 s) a short "too slow" reply; errors give a short
   apology. Logs are content-free (chat id suffix, model, error type).
@@ -477,7 +509,7 @@ the harness only calls `http://litellm:4000/v1` with `model=<alias>`. Model name
 ```yaml
 model_list:
   - model_name: local          # GPU; keep_alive 10m
-    litellm_params: { model: os.environ/LOCAL_MODEL, api_base: http://ollama:11434, keep_alive: -1 }  # resident; ollama_chat/qwen3.5-abliterated:9b
+    litellm_params: { model: os.environ/LOCAL_MODEL, api_base: http://ollama:11434, keep_alive: -1 }  # resident; ollama_chat/qwen3.5-heretic:9b
   - model_name: local_cpu      # same model, CPU only (not a separate q4_K_M tag)
     litellm_params: { model: os.environ/LOCAL_MODEL, api_base: http://ollama:11434, num_gpu: 0 }      # VERIFY num_gpu is forwarded
   - model_name: cloud_fast
@@ -1249,6 +1281,13 @@ The owner found per-claim verification too heavy: 17–30 s per turn and long "U
     no longer asks for `needs_web` (the router decided). A query with `site:` or freshness that finds nothing is
     retried once plain, within `tool_limits.web_search`. New `site:` domains are added by the owner — planned as a
     proposal kind of vault curation (§10b), from domains that searches keep hitting.
+  - **Weather API (2026-12-01, `grounding.weather_api`):** `plan_search` also returns `weather: [{place, lat, lon}]`
+    (≤ 2 places; the first `brief.weather` place when none is named) for weather questions. Each place becomes a T1
+    source from Open-Meteo (`weather.forecast`: now, next 24 h every 3 h, 7 days; ~0.2 s, no key, no Brave
+    query), shown as 「🔍 Open-Meteo: <place>」. A name matching a `brief.weather` place uses its exact coordinates,
+    others the planner's estimate (Open-Meteo geocoding missed or misplaced most Taiwanese towns: 中和 → Pingtung,
+    Kenting none). Queries are written only when the request also needs news (typhoon or other warnings); when the
+    API fails and nothing else was planned, `<place> 天氣預報` is searched instead. Private turns still use neither.
   - Searches run concurrently (3 Brave queries ≈ 1 s, the same as one) and pages are read in parallel batches of
     `cite_pages` (a failed page is replaced from the next-ranked hits). The queries are streamed to the web client
     as a `status` step and a `tool` entry (「🔍 q1 · q2」).
@@ -1341,7 +1380,17 @@ The owner wants the agent to read JavaScript-heavy pages now, and later to log i
   - The rendered text replaces the plain one only if it is longer, and is still subject to `check_url`, `<untrusted>` wrapping and the fetch cache. The result carries `rendered: true`.
   - If the renderer is down or fails, the plain result stands.
 - **Cost:** about 0.5–3 s per rendered page, and 0 for normal pages. It runs on the CPU, so the GPU governor is unaffected.
-- **Policy:** `browser: {enabled, min_text_chars: 500, render_on_status: [403], timeout_s: 20, settle_ms: 1500}`.
+- **Social posts as link previews (2026-12-01):** Facebook, Instagram and Threads show fetchers and the headless
+  browser a login wall, but give link-preview crawlers the post. `fetch_source` first fetches those domains
+  (`browser.social_preview_domains`) with the `facebookexternalhit/1.1` User-Agent through the same squid port and
+  reads og:title (author, counts) + og:description (the post text); for Instagram the longer caption from
+  `/p/<code>/embed/captioned/`. The text starts with a note that it is the post text only (no video, pictures or
+  comments). No og:description (private or removed post) → the normal fetch and renderer as before. Verified
+  live: a Facebook Reel share link, Threads posts on threads.com/threads.net (also with `?xmt=`), Instagram posts
+  and Reels, 0.5–1.3 s each. Risks: posing as Meta's crawler is a grey area and stops working whenever Meta
+  changes it; it never logs in. Dcard is not covered (Cloudflare JS challenge, 403 for every User-Agent).
+- **Policy:** `browser: {enabled, min_text_chars: 500, render_on_status: [403], timeout_s: 20, settle_ms: 1500,
+  social_preview_domains: [facebook.com, fb.watch, instagram.com, threads.net, threads.com]}`.
 
 ### Stage 2 — interactive browsing and login (phase 8b-login, planned; not built)
 Goal: the agent can navigate, click, fill forms and use sites where the owner is logged in (for example check an order, read a dashboard, download a statement). Design decisions:

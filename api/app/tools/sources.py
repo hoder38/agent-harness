@@ -6,6 +6,7 @@ so per-turn budgets are enforceable. The string tools in tools/web.py remain for
 - Fetch cache: `fetch:{sha1(url)}` (24 h, keyed by requested and final URL). Cache hits are free.
 """
 import hashlib
+import html
 import json
 import re
 import unicodedata
@@ -122,10 +123,54 @@ def focus_windows(text: str, focus: list[str], max_chars: int, radius: int = FOC
     return excerpt, total < len(text)
 
 
-async def _download(url: str) -> dict[str, Any]:
+SOCIAL_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+SOCIAL_DOMAINS = ["facebook.com", "fb.watch", "instagram.com", "threads.net", "threads.com"]
+SOCIAL_NOTE = "[Social post preview: the post text only, not the video, pictures or comments]"
+_IG_CODE = re.compile(r"instagram\.com/(?:[^/?#]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)")
+_IG_CAPTION = re.compile(r'<div class="Caption"[^>]*>(.*?)</div>', re.S)
+
+
+def _meta(doc: str, prop: str) -> str:
+    m = re.search(r'<meta[^>]+(?:property|name)="%s"[^>]*content="([^"]*)"' % re.escape(prop), doc) \
+        or re.search(r'<meta[^>]+content="([^"]*)"[^>]*(?:property|name)="%s"' % re.escape(prop), doc)
+    return html.unescape(m.group(1)).strip() if m else ""
+
+
+def _social_domain(url: str) -> bool:
+    host = (httpx.URL(url).host or "").lower()
+    doms = (config.policy().get("browser") or {}).get("social_preview_domains", SOCIAL_DOMAINS) or []
+    return any(host == d or host.endswith("." + d) for d in doms)
+
+
+async def _social_post(url: str) -> dict[str, Any] | None:
+    """Facebook / Instagram / Threads posts as their link preview: those sites show a login wall to fetchers and
+    headless browsers, but give link-preview crawlers the post text in og:description (2026-12-01: a Reel's caption,
+    Threads and Instagram posts all read this way). Instagram's embed page has the caption untruncated. None when
+    there is no post text (private post, blocked), so the normal fetch runs."""
+    dl = await _download(url, user_agent=SOCIAL_UA)
+    body = dl.get("body") or ""
+    text = _meta(body, "og:description")
+    if dl["status"] != 200 or not text:
+        return None
+    if code := _IG_CODE.search(dl["final_url"]) or _IG_CODE.search(url):
+        try:
+            emb = await _download(f"https://www.instagram.com/p/{code.group(1)}/embed/captioned/")
+            if m := _IG_CAPTION.search(emb.get("body") or ""):
+                cap = html.unescape(re.sub(r"<br\s*/?>", "\n", m.group(1)))
+                cap = re.sub(r"[ \t]+", " ", re.sub(r"<[^>]+>", " ", cap)).strip()
+                if len(cap) > len(text):
+                    text = cap
+        except httpx.HTTPError:
+            pass
+    return {"final_url": dl["final_url"], "status": 200, "content_type": "text/html",
+            "title": _meta(body, "og:title") or _meta(body, "twitter:title"), "text": f"{SOCIAL_NOTE}\n{text}",
+            "published_at": None, "rendered": False, "social": True}
+
+
+async def _download(url: str, user_agent: str = "Mozilla/5.0 (agent-harness fetch_source)") -> dict[str, Any]:
     s = get_settings()
     async with httpx.AsyncClient(proxy=s.fetch_proxy, trust_env=False, timeout=20, follow_redirects=True,
-                                 headers={"User-Agent": "Mozilla/5.0 (agent-harness fetch_source)"}) as client:
+                                 headers={"User-Agent": user_agent}) as client:
         async with client.stream("GET", url) as r:
             res = {"status": r.status_code, "final_url": str(r.url), "headers": {k.lower(): v for k, v in r.headers.items()},
                    "content_type": r.headers.get("content-type", "").lower(), "body": ""}
@@ -140,9 +185,17 @@ async def _download(url: str) -> dict[str, Any]:
             return res
 
 
+async def _social_or_none(url: str) -> dict[str, Any] | None:
+    try:
+        return await _social_post(url)
+    except httpx.HTTPError:
+        return None
+
+
 async def fetch_source(url: str, *, focus: list[str], max_chars: int = 8000, ledger_key: str) -> dict[str, Any]:
     """{url, final_url, status, content_type, title, published_at, excerpt, text_sha256, truncated, error, cached,
-    rendered}. JS-only pages and listed statuses fall back to headless Chromium (tools/browser.py)."""
+    rendered}. Facebook / Instagram / Threads are read as link previews first (`_social_post`); JS-only pages and
+    listed statuses fall back to headless Chromium (tools/browser.py)."""
     out: dict[str, Any] = {"url": url, "final_url": url, "status": None, "content_type": "", "title": "",
                            "published_at": None, "excerpt": "", "text_sha256": "", "truncated": False,
                            "error": None, "cached": False, "ledger": False, "rendered": False}
@@ -155,6 +208,9 @@ async def fetch_source(url: str, *, focus: list[str], max_chars: int = 8000, led
     page: dict | None = None
     if raw := await r.get(f"fetch:{_sha1(url)}"):
         page, out["cached"] = json.loads(raw), True
+    elif _social_domain(url) and (page := await _social_or_none(url)):
+        for u in {url, page["final_url"]}:
+            await r.set(f"fetch:{_sha1(u)}", json.dumps(page, ensure_ascii=False), ex=FETCH_CACHE_TTL_S)
     else:
         try:
             dl = await _download(url)

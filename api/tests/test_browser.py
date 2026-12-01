@@ -101,3 +101,35 @@ async def test_captcha_page_is_never_a_source(redis, monkeypatch):
     monkeypatch.setattr(browser, "_cfg", lambda: {"enabled": False})
     out = await sources.fetch_source("https://cf.example/p", focus=[], ledger_key="t")
     assert out["error"].startswith("blocked by bot protection") and out["excerpt"] == ""
+
+
+def _og(title, desc):
+    return (f'<html><head><meta property="og:title" content="{title}"/><meta property="og:description" '
+            f'content="{desc}"/></head><body>Log in</body></html>')
+
+
+async def test_social_posts_are_read_as_link_previews(redis, monkeypatch, renders):
+    seen = []
+
+    async def fake(url, user_agent="plain"):
+        seen.append((url, user_agent))
+        if "/embed/captioned/" in url:
+            return {"status": 200, "final_url": url, "headers": {}, "content_type": "text/html",
+                    "body": '<div class="Caption"><a>mika</a> 品紅早餐屋<br/>黑胡椒麵加起司 60元 &amp; 更多</div>'}
+        if "private" in url:
+            return {"status": 200, "final_url": url, "headers": {}, "content_type": "text/html", "body": SHELL}
+        body = _og("Reel by 李宗諺", "人不能吃太飽&#x1f60c;") if "facebook" in url else _og("mika on Instagram", "品紅…")
+        return {"status": 200, "final_url": url, "headers": {}, "content_type": "text/html", "body": body}
+
+    monkeypatch.setattr(sources, "_download", fake)
+    out = await sources.fetch_source("https://www.facebook.com/share/r/1Dov/", focus=[], ledger_key="t")
+    assert out["error"] is None and out["title"] == "Reel by 李宗諺" and "人不能吃太飽😌" in out["excerpt"]
+    assert sources.SOCIAL_NOTE in out["excerpt"] and seen == [("https://www.facebook.com/share/r/1Dov/", sources.SOCIAL_UA)]
+    out = await sources.fetch_source("https://www.instagram.com/mika/p/DItP/", focus=[], ledger_key="t")
+    assert "黑胡椒麵加起司 60元 & 更多" in out["excerpt"] and seen[-1][0].endswith("/p/DItP/embed/captioned/")
+    seen.clear()                                    # no post text: the normal fetch (and renderer) as before
+    out = await sources.fetch_source("https://www.threads.com/@a/post/private", focus=[], ledger_key="t")
+    assert [ua for _, ua in seen] == [sources.SOCIAL_UA, "plain"] and renders == ["https://www.threads.com/@a/post/private"]
+    seen.clear()
+    await sources.fetch_source("https://notfacebook.com/x", focus=[], ledger_key="t")
+    assert [ua for _, ua in seen] == ["plain"]

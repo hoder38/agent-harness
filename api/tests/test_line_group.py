@@ -252,6 +252,15 @@ async def test_search_reads_pages_and_appends_five_links(redis, bot, monkeypatch
     links = text.split("搜尋結果：\n", 1)[1].splitlines()
     assert len(links) == 5 and links[0].startswith("• T") and "https://x" in links[0]
 
+    bot.route_out.update(task_type="chitchat", needs_web=0.0)
+    bot.llm.script[:] = [AIMessage("好")]
+    bot.llm.seen.clear()
+    await bot.send(ev(2, "@bot 謝謝", self_mention=True))
+    timeline = "\n".join(str(m.content) for _, ms in bot.llm.seen for m in ms)
+    assert "助理(你): 明天晴天" in timeline and "搜尋結果" not in timeline and "https://x" not in timeline
+    bot_entry = next(e for e in await lg.entries(redis, GID, await redis.hget(lg._meta_key(GID), "sid"))
+                     if e["type"] == "bot")
+    assert "https://x0.tw/a" in lg.render(bot_entry, links=True)   # a quoted bot answer keeps its links
 
 async def test_follow_up_is_resolved_from_the_timeline(redis, bot, monkeypatch):
     from app.tools import search_backend
@@ -265,13 +274,15 @@ async def test_follow_up_is_resolved_from_the_timeline(redis, bot, monkeypatch):
     monkeypatch.setattr(search_backend, "run_search", run_search)
     bot.route_out.update(task_type="lookup", needs_web=0.9)
     await bot.send(ev(1, "九合一選後有八席立委要補選"))
-    bot.llm.tasks["resolve_request"] = '{"resolved_request": "九合一選後補選的八席立委是哪八位"}'
     bot.llm.tasks["plan_search"] = '{"queries": [{"query": "九合一 立委補選 八席 名單"}]}'
     bot.llm.script[:] = [AIMessage("名單")]
     await bot.send(ev(2, "@bot 哪八位", uid="Ubob", self_mention=True))
-    assert bot.llm.calls()[:2] == ["resolve_request", "plan_search"]
-    assert "Alice: 九合一選後有八席立委要補選" in bot.llm.prompt("resolve_request")[1].content
-    assert "九合一選後補選的八席立委是哪八位" in bot.llm.prompt("plan_search")[-1].content
+    # no rewrite (it translated questions and took subjects from unrelated chat, 2026-12-01): the search plan
+    # reads the timeline and the question as asked
+    assert bot.llm.calls()[0] == "plan_search" and "resolve_request" not in bot.llm.calls()
+    plan = "\n".join(str(m.content) for m in bot.llm.prompt("plan_search"))
+    assert "Alice: 九合一選後有八席立委要補選" in plan and "哪八位" in plan
+    assert "Alice: 九合一選後有八席立委要補選" in "\n".join(str(m.content) for m in bot.llm.prompt("compose"))
     assert queries == ["九合一 立委補選 八席 名單"]
     assert all(t not in bot.llm.calls() for t in ("confirm_intent", "ask_user")) and len(bot.replies) == 1
 
@@ -288,6 +299,91 @@ async def test_chitchat_is_not_searched(redis, bot, monkeypatch):
     await bot.send(ev(1, "@bot 你好", self_mention=True))
     assert bot.llm.calls() == ["compose"] and bot.replies[0][1][0]["text"] == "{asker} 你好"
 
+
+async def test_link_question_reads_the_page_keeps_the_timeline_and_searches_only_when_readable(redis, bot,
+                                                                                              monkeypatch):
+    from app.tools import search_backend, sources
+
+    searched = []
+
+    async def run_search(q, params, **kw):
+        searched.append(q)
+        return {"hits": [], "error": None}
+
+    monkeypatch.setattr(search_backend, "run_search", run_search)
+    bot.route_out.update(task_type="lookup", needs_web=0.9)
+    await bot.send(ev(1, "另一個故事 馬尾短裙妹"))
+    await bot.send(ev(2, "這篇好扯 https://ok.tw/p/1?x=y", uid="Ubob"))
+    bot.llm.script[:] = [AIMessage("文章在說…")]
+    await bot.send(ev(3, "@bot 描述內文", self_mention=True, quotedMessageId="2"))
+    assert bot.fetched[0] == "https://ok.tw/p/1?x=y"
+    msgs = bot.llm.prompt("compose")
+    prompt = "\n".join(str(m.content) for m in msgs)
+    assert "https://ok.tw/p/1?x=y 的內文" in prompt and "只根據讀到的內文回答" in prompt
+    assert "馬尾短裙妹" in prompt and "這篇好扯" in prompt          # timeline and the quoted comment stay
+    assert prompt.index("群組對話紀錄") < prompt.index("的內文") < prompt.index("描述內文")
+    assert "plan_search" in bot.llm.calls()                         # readable: the planner decides
+
+    async def blocked(url, *, focus, max_chars=8000, ledger_key):
+        return {"url": url, "final_url": url, "excerpt": "", "error": "HTTP 403", "cached": False}
+
+    monkeypatch.setattr(sources, "fetch_source", blocked)
+    bot.llm.seen.clear()
+    searched.clear()
+    bot.llm.script[:] = [AIMessage("讀不到")]
+    await bot.send(ev(4, "@bot 描述https://www.dcard.tw/f/r/p/2內容", self_mention=True))
+    prompt = "\n".join(str(m.content) for m in bot.llm.prompt("compose"))
+    assert "連結 https://www.dcard.tw/f/r/p/2:讀不到" in prompt and searched == [] \
+        and "plan_search" not in bot.llm.calls()
+
+
+async def test_search_query_drops_urls(monkeypatch):
+    from app.tools import search_backend
+
+    seen = []
+
+    async def run_search(q, params, **kw):
+        seen.append(q)
+        return {"hits": [], "error": None}
+
+    monkeypatch.setattr(search_backend, "run_search", run_search)
+    await lg.group_search("https://www.dcard.tw/f/r/p/2 馬尾 短裙", ledger_key="k")
+    assert seen == ["馬尾 短裙"]
+    assert (await lg.group_search("https://www.dcard.tw/f/r/p/2", ledger_key="k"))["error"] == "empty query"
+
+
+def _tl(n, bot_every=0):
+    return [{"id": str(i), "type": "bot" if bot_every and i % bot_every == 0 else "text", "uid": "Ua", "name": "A",
+             "ts": T0 + i, "text": f"訊息{i} " + "很長的回答" * 20} for i in range(n)]
+
+
+async def test_long_timeline_keeps_recent_quoted_and_relevant_and_cuts_old_bot_replies(monkeypatch):
+    from app.rag import embed
+
+    async def rerank(q, docs):
+        assert len(docs) <= 100
+        return [0.5 if "訊息3 " in d else 0.0 for d in docs]
+
+    monkeypatch.setattr(embed, "rerank", rerank)
+    es = _tl(130, bot_every=5)
+    out = await lg.select_entries(es, "問題", quoted_id="50")
+    ids = [x["id"] for x in out if isinstance(x, dict)]
+    assert ids == ["3", "50"] + [str(i) for i in range(122, 130)]
+    assert out[0] == 3 and sum(x for x in out if isinstance(x, int)) == 130 - len(ids)
+    bots = {x["id"]: x["text"] for x in out if isinstance(x, dict) and x["type"] == "bot"}
+    assert bots["50"] == es[50]["text"] and bots["125"] == es[125]["text"]     # quoted, newest: whole
+    short = {x["id"]: x["text"] for x in await lg.select_entries(es[:16], "問題", None)}
+    assert short["15"] == es[15]["text"] and short["10"].endswith("…") and len(short["10"]) == 41
+
+    async def down(q, docs):
+        return None
+
+    monkeypatch.setattr(embed, "rerank", down)                     # reranker down: recent + quoted only
+    ids = [x["id"] for x in await lg.select_entries(es, "問題", None) if isinstance(x, dict)]
+    assert ids == [str(i) for i in range(122, 130)]
+    assert len(await lg.select_entries(es, "剛剛大家在聊什麼", None)) == 130   # summary question: everything
+    assert len(await lg.select_entries(es, "這在講什麼", "50")) < 130          # ... unless it quotes one
+    assert len(await lg.select_entries(es[:16], "問題", None)) == 16          # short: everything
 
 async def test_quoted_picture_goes_to_the_cloud_model(redis, bot, monkeypatch):
     monkeypatch.setattr(lg.media, "_jpeg_uri", lambda path, side: "data:image/jpeg;base64,x")

@@ -116,6 +116,10 @@ grounding:
   # cite_only: list this many top-ranked search hits (title — URL) under the answer as 「搜尋結果：」, minus links
   # already in the sources list. 0 = off. Owner 2026-11-10.
   search_links: 5
+  # Weather questions: plan_search names up to 2 places (+ approximate lat/lon; brief.weather names use their exact
+  # coordinates) and the answer comes from the Open-Meteo forecast API instead of web pages; queries only when the
+  # request also needs news (typhoon warnings). Falls back to a search when the API fails. 2026-12-01.
+  weather_api: true
   per_turn: { max_usd: 0.05, max_active_s: 90 }
   reserve_for_compose: { usd_fraction: 0.2, seconds: 15 }
   brave_usd_per_query: 0.0          # VERIFY plan price
@@ -158,6 +162,9 @@ browser:
   render_on_status: [403]
   timeout_s: 20                     # page load (domcontentloaded)
   settle_ms: 1500                   # then wait up to this long for network idle
+  # Read as link previews (facebookexternalhit UA, og:description; Instagram's embed page for the full caption):
+  # they show fetchers and headless browsers a login wall. Post text only. [] turns it off. (2026-12-01)
+  social_preview_domains: [facebook.com, fb.watch, instagram.com, threads.net, threads.com]
 
 # Daily USD budget per provider (LiteLLM spend tracked by the harness).
 budgets_usd_daily:
@@ -237,7 +244,7 @@ media:
   line_text_wait_s: 15                # LINE sends photo and question separately: a file-only run waits this long for a text
   line_follow_s: 60                   # a text within this time of a LINE file is about it (later: re-attached, cached)
   max_jobs: 2
-  vision_model: qwen3.5-abliterated:9b  # Ollama, = LOCAL_MODEL; vision verified (§17)
+  vision_model: qwen3.5-heretic:9b     # Ollama, = LOCAL_MODEL; vision verified (§17; heretic 2026-12-01)
   default_prompts:                    # when only a file is sent
     image: 請說明這張圖片的內容。
     video: 請摘要這段影片的內容。
@@ -292,6 +299,17 @@ line_group:
   graph_active_s: 25           # the grounded graph's time budget (grounding.per_turn.max_active_s), inside deadline_s
   compose_reserve_s: 10        # of which research leaves this much for the answer
   fetch_timeout_s: 8           # per page read; a slower page is skipped
+  max_asked_links: 2           # links in the question (else the quoted member message) read directly as the source;
+  asked_link_chars: 6000       # unreadable (Dcard 403, login wall) -> "cannot read" and no web search (2026-12-01)
+  # Timeline selection (select_entries, 2026-12-01; a long multi-topic timeline made the 9B answer off-topic):
+  context_full_max: 16         # up to this many entries: all of them
+  keep_recent: 8               # else the newest ones, the quoted one, and ...
+  top_k: 6                     # ... up to this many older member messages scored by the local reranker
+  min_score: 0.015             # bge-reranker on group chat: related 0.03-0.6, unrelated 0.000-0.01, and
+  min_score_ratio: 0.2         # ≥ this × the best score (adding 怎樣 moved the related ones 0.15 -> 0.04)
+  bot_reply_chars: 40          # older bot replies (not the newest / quoted) cut to this, links removed
+  full_context_words: "聊了?什麼|聊啥|在聊|講了?什麼|總結|摘要|整理|重點|懶人包|summar|recap"   # -> every entry,
+                               # unless a message is quoted ("這在講什麼" about the quoted link)
   cloud_model: cloud_fast      # GPU FREE: the router's tier (cloud_strong → this); not FREE: this. Only under cloud_usd_daily
   cloud_usd_daily: 0.5         # all groups together, per day (UTC, like budgets_usd_daily); then local_cpu
   search:

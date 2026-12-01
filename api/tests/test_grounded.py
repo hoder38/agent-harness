@@ -76,7 +76,8 @@ class Web:
         self.provider = provider
         self.hits = hits or {}          # query substring -> list of urls
         self.pages = pages or {}
-        self.searches, self.fetches = [], []
+        self.searches, self.fetches, self.forecasts = [], [], []
+        self.weather_down = False
 
     async def search(self, query, *, count=5, freshness=None, ledger_key):
         self.searches.append(query)
@@ -84,6 +85,12 @@ class Web:
         return {"query": query, "error": None, "cached": False, "ledger": False, "provider": self.provider,
                 "hits": [{"url": u, "title": f"T {u}", "snippet": "s", "domain": auth.domain_of(u), "age": None}
                          for u in urls]}
+
+    async def weather(self, name, lat, lon):
+        self.forecasts.append((name, lat, lon))
+        if self.weather_down:
+            raise RuntimeError("open-meteo down")
+        return f"Open-Meteo forecast for {name}: 晴 18–25°C"
 
     async def fetch(self, url, *, focus, max_chars=8000, ledger_key):
         self.fetches.append(url)
@@ -122,7 +129,7 @@ def make(redis, policy):
         llm = TaskLLM(script=script, calls=[], seen=[])
         web = web or Web()
         g = build_grounded_graph(llm, policy=pol or policy, checkpointer=InMemorySaver(),
-                                 search=web.search, fetch=web.fetch, clock=clock or Clock())
+                                 search=web.search, fetch=web.fetch, weather=web.weather, clock=clock or Clock())
         return g, llm, web
     return _make
 
@@ -496,6 +503,28 @@ async def test_cite_only_reads_taiwan_sources_before_mainland_china_but_after_pr
     g, _, _ = cite({"plan_search": {"needs_web": True, "queries": [{"query": "台北 今天天氣"}]}, "compose": "晴 [1]."}, web)
     await run(g, inp("今天天氣好嗎"))
     assert web.fetches == ["https://www.cwa.gov.tw/d", "https://udn.com/news/c"]
+
+
+async def test_weather_questions_use_the_forecast_api_instead_of_search(cite, policy):
+    home = policy["brief"]["weather"][0]
+    plan = {"needs_web": True, "queries": [{"query": "中和 天氣預報"}, {"query": "花蓮 颱風 警報"}],
+            "weather": [{"place": "中和", "lat": 22.8, "lon": 120.49}, {"place": "花蓮", "lat": 23.977, "lon": 121.604}]}
+    g, llm, web = cite({"plan_search": plan, "compose": "中和晴 [1]，花蓮晴 [2]。"})
+    out, _ = await run(g, inp("今天中和和花蓮會下雨嗎"))
+    assert web.searches == ["花蓮 颱風 警報"] and web.forecasts == [(home["name"], home["lat"], home["lon"]), ("花蓮", 23.977, 121.604)]
+    prompt = next(m for t, m in llm.seen if t == "compose")[-1].content
+    assert f"Open-Meteo forecast for {home['name']}" in prompt and "Open-Meteo forecast for 花蓮" in prompt
+    assert [so["tier"] for so in out["sources"].values()] == [auth.T1, auth.T1]
+    assert out["answer"]["verdict"] == "cited" and "https://open-meteo.com/" in out["answer"]["text"]
+
+
+async def test_weather_api_failure_falls_back_to_search(cite):
+    web = Web()
+    web.weather_down = True
+    g, _, _ = cite({"plan_search": {"needs_web": True, "queries": [], "weather": [{"place": "花蓮", "lat": 24, "lon": 121.6}]},
+                    "compose": "x"}, web)
+    out, _ = await run(g, inp("花蓮明天天氣"))
+    assert web.forecasts and set(web.searches) == {"花蓮 天氣預報"} and not out.get("sources")
 
 
 async def test_cite_only_no_search_for_chat_or_private(cite):
