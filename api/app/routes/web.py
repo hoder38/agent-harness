@@ -183,14 +183,27 @@ async def resume_run(run_id: str, body: ResumeRequest, request: Request, owner: 
 
 def _serialize(m: Any) -> dict[str, Any] | None:
     if isinstance(m, HumanMessage):
-        return {"id": m.id, "role": "user",
-                "content": media.display_text(m.content) if isinstance(m.content, str) else m.content}
+        out = {"id": m.id, "role": "user",
+               "content": media.display_text(m.content) if isinstance(m.content, str) else m.content}
+        if isinstance(m.content, str) and (refs := media.block_refs(m.content)):
+            out["_refs"] = refs
+        return out
     if isinstance(m, AIMessage):
         return {"id": m.id, "role": "assistant", "content": m.content,
                 "tool_calls": [t["name"] for t in m.tool_calls] or None}
     if isinstance(m, ToolMessage):
         return {"id": m.id, "role": "tool", "name": m.name, "content": str(m.content)[:500]}
     return None
+
+
+async def _add_attachments(thread_id: str, msgs: list[dict[str, Any]]) -> None:
+    """Owner messages with files get `attachments` [{id, kind, mime, filename}] so the chat can preview them."""
+    with_refs = [m for m in msgs if "_refs" in m]
+    if not with_refs:
+        return
+    for m, atts in zip(with_refs, await media.history_attachments(thread_id, [m.pop("_refs") for m in with_refs])):
+        if atts:
+            m["attachments"] = atts
 
 
 def _fill_empty_replies(msgs: list[dict[str, Any]]) -> None:
@@ -285,6 +298,7 @@ async def get_thread(tid: str, request: Request, owner: str = Depends(require_ow
         graph = build_graph(None, [], checkpointer=request.app.state.checkpointer)
     snap = await graph.aget_state({"configurable": {"thread_id": thread_id}})
     msgs = [s for m in (snap.values or {}).get("messages", []) if (s := _serialize(m))]
+    await _add_attachments(thread_id, msgs)
     _fill_empty_replies(msgs)
     _tag_runs(msgs, await db.thread_feedback(thread_id))
     question = None

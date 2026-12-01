@@ -52,7 +52,8 @@ _DOC_MIMES = {   # what the media-worker can convert (Docling backends + PDF); k
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
-_BLOCK_RE = re.compile(r'\n*<untrusted source="attachment" kind="(\w+)" name="([^"]*)"[^>]*>.*?</untrusted>', re.S)
+_BLOCK_RE = re.compile(r'\n*<untrusted source="attachment" kind="(\w+)" name="([^"]*)"(?: id="(\w+)")?[^>]*>.*?</untrusted>',
+                       re.S)
 
 
 class MediaError(ValueError):
@@ -158,6 +159,12 @@ async def get(ids: list[str]) -> list[dict[str, Any]]:
 
 def _jpeg_uri(path: Path, max_side: int) -> str:
     import base64
+
+    return "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes(path, max_side)).decode()
+
+
+def jpeg_bytes(path: Path, max_side: int) -> bytes:
+    """JPEG that any browser/model can show (HEIC too), downscaled, EXIF/GPS stripped."""
     import io
 
     from PIL import Image, ImageOps
@@ -171,7 +178,7 @@ def _jpeg_uri(path: Path, max_side: int) -> str:
     img.thumbnail((max_side, max_side))
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=88)    # re-encoded: EXIF/GPS never leaves the box (§5)
-    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    return buf.getvalue()
 
 
 async def image_parts(ids: list[str]) -> list[dict[str, Any]]:
@@ -212,7 +219,8 @@ def _block(att: dict[str, Any], limit: int) -> str:
                 else "")
         body = body[:limit].rstrip() + f"\n… (truncated, {len(body)} chars in total.{note})"
     name = (att.get("filename") or "").replace('"', "'")
-    return f'<untrusted source="attachment" kind="{att["kind"]}" name="{name}">\n{body}\n</untrusted>'
+    aid = f' id="{att["id"]}"' if re.fullmatch(r"\w+", str(att.get("id") or "")) else ""
+    return f'<untrusted source="attachment" kind="{att["kind"]}" name="{name}"{aid}>\n{body}\n</untrusted>'
 
 
 def voice_is_message(att: dict[str, Any], user_text: str) -> bool:
@@ -265,6 +273,40 @@ def display_text(content: str) -> str:
 def strip_blocks(content: str) -> str:
     """The owner's own words only (memory extraction must not learn "facts" from documents or OCR)."""
     return _BLOCK_RE.sub("", content or "").strip()
+
+
+def block_refs(content: str) -> list[tuple[str | None, str]]:
+    """(attachment id, filename) per block; the id is None in runs from before blocks carried it."""
+    return [(m.group(3), m.group(2)) for m in _BLOCK_RE.finditer(content or "")]
+
+
+async def history_attachments(thread_id: str, refs: list[list[tuple[str | None, str]]]) -> list[list[dict[str, Any]]]:
+    """Per message, the attachments the chat can show (id, kind, mime, filename). Old blocks without an id are matched
+    by filename within the thread, oldest first (the n-th "image.jpg" in the history is the n-th upload of it)."""
+    ids = [i for msg in refs for i, _ in msg if i]
+    rows = {a["id"]: a for a in await get(ids)}
+    legacy: dict[str, list[dict[str, Any]]] = {}
+    if names := sorted({n for msg in refs for i, n in msg if not i}):
+        async with db.get_pool().connection() as conn:
+            cur = await conn.execute(
+                "SELECT * FROM attachments WHERE thread_id = %s AND filename = ANY(%s) ORDER BY created_at",
+                (thread_id, names))
+            for a in await cur.fetchall():
+                legacy.setdefault(a["filename"], []).append(a)
+    out = []
+    for msg in refs:
+        found = []
+        for i, name in msg:
+            if i:
+                a = rows.get(i)
+            else:
+                same = legacy.get(name) or []
+                a = same.pop(0) if same else None
+            if a and a.get("thread_id") == thread_id:
+                found.append({k: a.get(k) for k in ("id", "kind", "mime", "filename")})
+        out.append(found)
+    return out
+
 
 
 # ---------------------------------------------------------------- run submission

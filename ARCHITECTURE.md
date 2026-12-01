@@ -137,7 +137,7 @@ class Job(BaseModel):
 
 | Channel | Endpoint | Auth | Notes |
 |---|---|---|---|
-| nodeReact | `POST /api/agent/threads/{id}/runs` (SSE stream), `GET /api/agent/threads/{id}`, `POST /api/agent/runs/{id}/resume`, `POST /api/agent/runs/{id}/cancel`, `PUT /api/agent/runs/{id}/feedback`, `/api/agent/todos` CRUD, `/api/agent/inbox`, `POST /api/agent/uploads` | Short-lived JWT issued by nodeReact (see §4a) | Complex chat, todos, approvals, uploads |
+| nodeReact | `POST /api/agent/threads/{id}/runs` (SSE stream), `GET /api/agent/threads/{id}`, `POST /api/agent/runs/{id}/resume`, `POST /api/agent/runs/{id}/cancel`, `PUT /api/agent/runs/{id}/feedback`, `/api/agent/todos` CRUD, `/api/agent/inbox`, `POST /api/agent/uploads`, `GET /api/agent/uploads/{id}/file` | Short-lived JWT issued by nodeReact (see §4a) | Complex chat, todos, approvals, uploads |
 | LINE | `POST /line/webhook` | Verify `X-Line-Signature`; allowlist owner LINE userId | **Off since 2026-11-19** (`line_owner_chat: false`). Reply quickly with reply token; long jobs reply later via push API. Never send PRIVATE content to LINE. **VERIFY** current reply-token expiry and content-download retention. |
 | LINE group/room | same webhook, `source.type` group or room | Signature; the owner must be a member (else the bot leaves) | Separate group bot (§4b), not the owner's agent |
 | Cron | arq cron `schedules_cron` reads the `schedules` table every minute (Asia/Taipei) | internal | morning brief, nightly eval, owner prompts (§19) |
@@ -280,7 +280,12 @@ Idempotency: `dedupe_key` stored in Redis `SET NX` with TTL 24h; duplicates are 
 - **Run text.** The owner's words (or `media.default_prompts[kind]` when empty) followed by one
   `<untrusted source="attachment" kind=… name=…>` block per file (`</untrusted` inside the text is escaped), capped by
   `media.max_chars`. A short voice note (≤ `voice_as_message_s`, or any LINE voice) with no typed text *is* the
-  request. Thread history shows `📎 name` instead of the blocks (`media.display_text`).
+  request. Thread history shows `📎 name` instead of the blocks (`media.display_text`). Each block carries the
+  attachment `id`, so `GET /threads/{id}` adds `attachments: [{id, kind, mime, filename}]` to owner messages (blocks
+  from before the id are matched by filename within the thread). The chat previews them via
+  `GET /api/agent/uploads/{id}/file` (owner JWT, `?token=` for `<img>`/`<audio>`/`<video>`): pictures as a JPEG
+  re-encoded without EXIF/GPS (`media.image.preview_max_side`, default 2048), audio/video with Range, PDF/text
+  inline, Office files as a download; `nosniff` + a sandbox CSP.
 - **Routing.** The router, decision log and thread context see only the instruction plus `📎 kind: name`
   (`media.router_view`), never file content: a long video timeline drowned the instruction (intent 0.31 → clarify,
   risky 0.65) and file text must not steer routing. Gate 0 still runs on the full text, so PRIVATE content in a file
