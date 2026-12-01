@@ -132,6 +132,10 @@ grounding:
   # (compose only, 11 prompts): 6.3 -> 7.1/10 judged quality, 7 -> 22 s, up to ~4.6k thinking tokens.
   local_think_tasks: []            # 2026-11-09 off for speed (was [compose])
   local_think_tokens: 4096
+  # Local calls with thinking off use Qwen's non-thinking sampling instead of the tag's thinking defaults (temp 1,
+  # top_p 0.95). 2026-12-01: Heretic 9B rambled about its own persona/settings on adult requests in LINE groups;
+  # 0.7/0.8 was more coherent in a 3×3 replay.
+  local_nothink_sampling: { temperature: 0.7, top_p: 0.8 }
   # Cloud models that reason before answering count reasoning in max_tokens; with a small cap (compose 400,
   # classify_source 120) the reasoning can use it all and leave an empty reply (finish_reason=length; seen
   # 2026-11-10 on cloud_fast compose, 1 of 6 runs). These models get this many extra tokens; an empty capped

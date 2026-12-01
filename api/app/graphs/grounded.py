@@ -350,6 +350,8 @@ def build_grounded_graph(
     prices = policy.get("prices_usd_per_mtok") or {}
     local_think = set(g_cfg.get("local_think_tasks") or [])
     think_tokens = int(g_cfg.get("local_think_tokens", 2048))
+    nothink_sampling = {k: float(v) for k, v in (g_cfg.get("local_nothink_sampling") or {}).items()
+                        if k in ("temperature", "top_p")}
     reasoning_tokens = {k: int(v) for k, v in (g_cfg.get("reasoning_tokens") or {}).items()}
     mode = str(g_cfg.get("mode", "verify"))
     cite_pages = int(g_cfg.get("cite_pages", 2))
@@ -423,7 +425,7 @@ def build_grounded_graph(
             if task in local_think and model != "local_cpu":
                 kw["max_tokens"] = max_tokens + think_tokens
             else:
-                kw["extra_body"] = {"think": False}
+                kw.update(extra_body={"think": False}, **nothink_sampling)
         else:
             kw["max_tokens"] = max_tokens + reasoning_tokens.get(model, 0)
         prompt = [SystemMessage(f"TASK: {task}\n\n{system}"), *msgs]
@@ -434,7 +436,7 @@ def build_grounded_graph(
         if "extra_body" not in kw and model in LOCAL_MODELS \
                 and not re.sub(r"<think>.*?(</think>|$)", "", text, flags=re.S).strip():
             # Thinking used the whole token budget and left no visible answer: retry once without thinking.
-            msg = await run_llm.bind(max_tokens=max_tokens, extra_body={"think": False}).ainvoke(
+            msg = await run_llm.bind(max_tokens=max_tokens, extra_body={"think": False}, **nothink_sampling).ainvoke(
                 prompt, config={"tags": tags, "run_name": f"{task}_nothink"})
             text = _text(msg.content)
         elif model not in LOCAL_MODELS and not text.strip() \

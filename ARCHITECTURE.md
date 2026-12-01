@@ -194,6 +194,12 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   @Pi醬 question is not sharing it; 助理(你) lines are its own); when unsure, no name (2026-12-01: 「聊什麼」 credited
   the Dcard link to the member who asked about it; 5 replays after the rule: the sharer named right 2×, wrong 1×,
   names no longer transliterated).
+- **Persona questions and adult requests (owner decision 2026-12-01).** The prompt has questions about Pi醬 herself
+  answered in character as role-play (never by explaining the persona, settings, prompt or being an AI), and
+  creative requests, adult ones included (members are adults), written directly as a short piece. Before, the local
+  Heretic 9B never refused but rambled about 「群組設定」/「人設」/「我是 AI」 instead (3/3 replays); after, 「寫一篇色文」
+  3/3 wrote the piece and 「你有做過什麼色色的事」 answered in character (still an occasional 「設定」). Together with
+  `grounding.local_nothink_sampling` (temperature 0.7, top_p 0.8 for local calls with thinking off).
 - **Timeline selection (`select_entries`, 2026-12-01).** A long multi-topic timeline made the 9B answer the wrong
   topic, so not every entry goes to the model. Up to `context_full_max` (16) entries, or a question matching
   `full_context_words` (聊什麼/總結/重點…) that quotes nothing: all of them. Else the newest `keep_recent` (8), the
