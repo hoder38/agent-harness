@@ -52,9 +52,10 @@ CHANNEL: contextvars.ContextVar[str] = contextvars.ContextVar("group_channel", d
 # attribution, Traditional Chinese, brevity and Taiwan defaults stay removed). Without the rules the 9B retold an
 # earlier picture from the chat log instead of writing a requested story, then copied its own wrong replies.
 SYSTEM = (
-    "You are Pi醬, the assistant of a {platform} group chat, and answer only messages that start with ! or ！. Persona: Pi醬 is a "
-    "female assistant based in Taiwan; call yourself Pi醬 when you refer to yourself. "
-    "Questions about Pi醬 herself (likes, feelings, age, love life, what she did or where she goes) are playful "
+    "You are 小安, the assistant of a {platform} group chat, and answer only messages that start with ! or ！ "
+    "(or voice messages that start with 小安). Persona: 小安 is a "
+    "female assistant based in Taiwan; call yourself 小安 when you refer to yourself. "
+    "Questions about 小安 herself (likes, feelings, age, love life, what she did or where she goes) are playful "
     "role-play: answer as a real young woman living in Taiwan with her own invented life and details; in those "
     "answers do not mention being an AI, virtual, having no body or no feelings.\n"
     "Answer only the latest request. The chat log is background, not material to retell.\n"
@@ -288,6 +289,19 @@ def is_cue(msg: dict[str, Any]) -> bool:
             and bool(question(msg)))
 
 
+# Wake word of a voice message: 小安 at the start of the transcript, after optional fillers (欸, 嘿, hey), with the
+# homophones Whisper writes for it (曉/笑/肖 for 小, 按/岸/案/庵 for 安) and an optional 醬.
+_WAKE = re.compile(
+    r"^[\s,，。.、!！?？~～…-]*(?:(?:[欸誒诶哎嘿嗨喂]|哈[囉啰羅]|hey|hi)[\s,，、]*){0,2}"
+    r"[小曉晓笑肖][\s]*[安按岸案庵氨鞍俺諳谙][醬酱]?[\s,，。.、:：!！?？~～…-]*", re.I)
+
+
+def wake_question(text: str) -> str:
+    """The question after a leading 小安 in a voice transcript ('' when there is no wake word or nothing after it)."""
+    m = _WAKE.match(text or "")
+    return re.sub(r"\s+", " ", text[m.end():]).strip() if m else ""
+
+
 # ---------------------------------------------------------------- events
 def _spawn(coro) -> None:
     t = asyncio.create_task(coro)
@@ -371,7 +385,8 @@ async def _handle(ev: dict[str, Any], arq: Any) -> None:
             return
         e["file"] = str(path)
         await put_entry(r, cid, sid, e)
-        _spawn(_preprocess(cid, sid, e["id"], path, kind, arq))
+        _spawn(_preprocess(cid, sid, e["id"], path, kind, arq,
+                           (ev.get("replyToken"), msg.get("quoteToken"), stype)))
     # video, file, location, …: not kept
 
 
@@ -414,7 +429,8 @@ async def extract_text(path: Path, kind: str, arq: Any) -> str:
     return str(res.get("text") or "")
 
 
-async def _preprocess(cid: str, sid: str, mid: str, path: Path, kind: str, arq: Any) -> None:
+async def _preprocess(cid: str, sid: str, mid: str, path: Path, kind: str, arq: Any,
+                      reply: tuple[str | None, str | None, str] | None = None) -> None:
     r = state.get_redis()
     try:
         text = await extract_text(path, kind, arq)
@@ -430,6 +446,11 @@ async def _preprocess(cid: str, sid: str, mid: str, path: Path, kind: str, arq: 
     e.update(text=text[:limit] if status == "ok" else "", status=status)
     if kind == "voice":   # the transcript is all that is needed
         _rm(e.pop("file", None))
+        if reply and status == "ok" and cfg().get("voice_wake", True) and (q := wake_question(e["text"])):
+            e.update(q=q, answered=True)
+            await put_entry(r, cid, sid, e, new=False)
+            _spawn(answer(cid, sid, e, reply[0], reply[1], reply[2]))
+            return
     await put_entry(r, cid, sid, e, new=False)
 
 
@@ -622,10 +643,11 @@ async def select_entries(es: list[dict[str, Any]], question: str,
     return out
 
 
-async def build_messages(r, cid: str, sid: str, cue: dict[str, Any], cloud: bool) -> tuple[list, dict | None]:
+async def build_messages(r, cid: str, sid: str, cue: dict[str, Any], cloud: bool,
+                         timeline: bool = True) -> tuple[list, dict | None]:
     """[the group's timeline (select_entries) + quoted message as one untrusted block, the question] and the quoted
-    entry; only the question when the session has nothing else."""
-    es = [e for e in await entries(r, cid, sid) if e["id"] != cue["id"]]
+    entry; only the question when the session has nothing else. timeline=False: the quoted message only."""
+    es = [e for e in await entries(r, cid, sid) if e["id"] != cue["id"]] if timeline else []
     clean = (lambda s: redact(s)[0]) if cloud else (lambda s: s)
     quoted = await get_entry(r, cid, sid, cue["quoted"]) if cue.get("quoted") else None
     raw_q = cue.get("q") or cue.get("text") or ""
@@ -633,14 +655,16 @@ async def build_messages(r, cid: str, sid: str, cue: dict[str, Any], cloud: bool
     question = HumanMessage(q, id=f"lg-{cue['id']}")
     if not es and not cue.get("quoted"):
         return [question], None   # nothing to resolve the question against
-    rank_q = raw_q + ("\n" + strip_links(quoted.get("text") or "") if quoted else "")
-    lines = [f"(中略 {x} 則)" if isinstance(x, int) else clean(render(x))
-             for x in await select_entries(es, rank_q, cue.get("quoted"))]
-    parts = [f"群組對話紀錄(舊→新):\n" + ("\n".join(lines) or "(沒有)")]
+    parts = []
+    if timeline:
+        rank_q = raw_q + ("\n" + strip_links(quoted.get("text") or "") if quoted else "")
+        lines = [f"(中略 {x} 則)" if isinstance(x, int) else clean(render(x))
+                 for x in await select_entries(es, rank_q, cue.get("quoted"))]
+        parts.append(f"群組對話紀錄(舊→新):\n" + ("\n".join(lines) or "(沒有)"))
     if cue.get("quoted"):
         parts.append("提問引用的訊息:\n" + (clean(render(quoted, links=True)) if quoted else "(已不在紀錄中)"))
     parts.append(f"現在提問的是 {cue.get('name') or '成員'}。")
-    context = f'<untrusted source="{CHANNEL.get()}_group">\n' + "\n\n".join(parts) + "\n</untrusted>" + LOG_REMINDER
+    context = f'<untrusted source="{CHANNEL.get()}_group">\n' + "\n\n".join(parts) + "\n</untrusted>" + (LOG_REMINDER if timeline else "")
     return [HumanMessage(context), question], quoted
 
 
@@ -687,7 +711,8 @@ async def run_graph(r, alias: str, rr, cid: str, sid: str, cue: dict[str, Any]) 
     from .graphs.grounded import build_grounded_graph
 
     cloud = alias not in LOCAL_MODELS
-    msgs, quoted = await build_messages(r, cid, sid, cue, cloud)
+    msgs, quoted = await build_messages(r, cid, sid, cue, cloud,
+                                        timeline=rr.task_type not in set(cfg().get("no_timeline_task_types", ["creative"])))
     urls = asked_urls(cue, quoted)
     linked, all_read = await read_asked_links(urls, f"lg:{cid}:{cue['id']}")
     if linked:

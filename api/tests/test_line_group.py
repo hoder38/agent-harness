@@ -191,6 +191,32 @@ async def test_voice_is_transcribed_and_its_file_deleted(redis, bot):
     assert es[0]["type"] == "voice" and es[0]["text"] == "明天七點集合" and "file" not in es[0]
     assert not (bot.tmp / "line-group" / GID / sid / "5").exists()
     assert bot.extracted == ["voice"]
+    assert not bot.replies   # no wake word, no answer
+
+
+@pytest.mark.parametrize("text,q", [
+    ("小安,明天天氣如何", "明天天氣如何"),
+    ("曉按 幫我查一下", "幫我查一下"),
+    ("欸 笑岸醬，今天吃什麼", "今天吃什麼"),
+    ("Hey 小安 現在幾點", "現在幾點"),
+    ("小安", ""),
+    ("我覺得小安很可愛", ""),
+    ("明天七點集合", ""),
+])
+def test_wake_question(text, q):
+    assert lg.wake_question(text) == q
+
+
+async def test_voice_starting_with_the_wake_word_is_answered(redis, bot, monkeypatch):
+    async def extract_text(path, kind, arq):
+        return "小按，明天要帶什麼"
+
+    monkeypatch.setattr(lg, "extract_text", extract_text)
+    await bot.send(ev(6, mtype="audio"))
+    sid, es = await _timeline(redis)
+    assert es[0]["q"] == "明天要帶什麼" and es[0]["answered"] and "file" not in es[0]
+    assert bot.replies and bot.replies[0][0] == "R6"
+    assert bot.routed[-1] == "明天要帶什麼"
 
 
 async def test_sticker_keywords_edit_and_unsend(redis, bot):
@@ -322,23 +348,26 @@ async def test_creative_follow_up_is_routed_with_what_it_continues_and_written_l
     compose = [kw for kw in bot.llm.bound if kw.get("extra_body")][-1]
     assert compose["max_tokens"] == 800 and compose["temperature"] == 0.95 and compose["top_p"] == 0.8
     assert "at most 8 short sentences" in [m for t, m in bot.llm.seen if t == "compose"][-1][0].content
+    bot.llm.script[:] = [AIMessage("又一隻貓。"), AIMessage("再一隻貓。")]
     await bot.send(ev(4, "!再寫一個", quotedMessageId="2"))       # a quote is what it continues
     assert bot.routed[-1] == "[Previous message] 今天好熱\n[Current message] 再寫一個"
+    composed = [m for t, m in bot.llm.seen if t == "compose"]
+    prompt = "\n".join(str(m.content) for m in composed[-1][1:])
+    assert "今天好熱" in prompt and "從前從前" not in prompt and "群組對話紀錄" not in prompt   # the quote, no timeline
+    await bot.send(ev(5, "!再一個"))
+    composed = [m for t, m in bot.llm.seen if t == "compose"]
+    assert [str(m.content) for m in composed[-1][1:]] == ["再一個"]                            # no quote: the question only
 
 
 async def test_question_about_pi_herself_is_a_short_in_character_answer_without_search(redis, bot, monkeypatch):
-    from app.gates.jev_router import rule_task_type
     from app.tools import search_backend
-
-    assert [rule_task_type(q) for q in ("Pi醬妳喜歡吃什麼", "妳今天做了什麼", "你會做什麼", "你覺得這支手機好嗎")] == [
-        "persona", "persona", "advice", "advice"]
 
     async def run_search(q, params, **kw):
         raise AssertionError("searched")
 
     monkeypatch.setattr(search_backend, "run_search", run_search)
     bot.route_out.update(task_type="persona", needs_web=0.9)
-    bot.llm.script[:] = [AIMessage("Pi醬最喜歡滷肉飯！")]
+    bot.llm.script[:] = [AIMessage("小安最喜歡滷肉飯！")]
     await bot.send(ev(1, "!妳喜歡吃什麼"))
     compose = [kw for kw in bot.llm.bound if kw.get("extra_body")][-1]
     assert compose["temperature"] == 0.9

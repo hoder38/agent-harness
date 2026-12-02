@@ -172,7 +172,7 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   the media-worker function `extract_file(path, kind)` (no attachments row, nothing cached; the path must stay under
   `line-group/`): the same OCR/caption and Whisper as §5.
 - **Cue (owner decision 2026-12-02).** Only a text starting with `!` or `！` with a question after it (leading spaces
-  ignored; a cue added by an edit counts once). An `@bot` mention or a quote alone is not a cue. The answer waits up to `media_wait_s` for pictures/voice still being read.
+  ignored; a cue added by an edit counts once). An `@bot` mention or a quote alone is not a cue. **Voice wake word (2026-12-02):** a voice message whose transcript starts with 小安 (after fillers like 欸/hey; homophones 曉/笑/肖 + 按/岸/案/庵, optional 醬; `line_group.wake_question`) with something after it is a cue answered on the voice message's reply token once transcribed (`group_bot.voice_wake`); Whisper gets 小安 in `media.asr.initial_prompt`. The answer waits up to `media_wait_s` for pictures/voice still being read.
 - **Router.** The question (text without the leading `!`/`！`) goes through the chat's router `gates.jev_router.route`
   (§6): Jev with the same questions on the redacted text, then Qwen (or cloud_fast while GAMING), then rules.
 - **Model.** GPU FREE: the router's tier: `local`, or `cloud_model` for cloud_fast/cloud_strong (never
@@ -185,7 +185,7 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   authority ranking, page reading (local tiers always; cloud tiers when SearXNG answered) and the code-appended
   `search_links` (5) list as the chat. Before, a tool loop with only snippets left the links to the model, which
   mostly dropped them. Group differences (`line_group.group_policy`, `run_graph`): the group's own system prompt
-  (`base_system`, not the owner's assistant; persona Pi醬, a female assistant based in Taiwan, tone only); messages = the timeline + quoted message as one `<untrusted>` block,
+  (`base_system`, not the owner's assistant; persona 小安, a female assistant based in Taiwan, tone only); messages = the timeline + quoted message as one `<untrusted>` block,
   then the question; no clarifying questions or intent confirmation (a group cannot answer back); shopping, KB and
   memories off (`kb`/`recall` return nothing); no history summary; the chat's "我理解為" echo line dropped; a quoted
   picture goes to cloud tiers as the image. Search is `group_search`: Brave until this month's Brave count (all
@@ -195,10 +195,10 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   the answer) inside `deadline_s`; its token cost goes to `lg:spend`. The system prompt says to answer only the
   latest question: the timeline resolves references, earlier topics and the bot's own earlier replies are not retold. Who
   said or shared something comes only from the name opening that line, written as shown (a link pasted into an
-  @Pi醬 question is not sharing it; 助理(你) lines are its own); when unsure, no name (2026-12-01: 「聊什麼」 credited
+  @小安 question is not sharing it; 助理(你) lines are its own); when unsure, no name (2026-12-01: 「聊什麼」 credited
   the Dcard link to the member who asked about it; 5 replays after the rule: the sharer named right 2×, wrong 1×,
   names no longer transliterated).
-- **Prompt trial (owner, 2026-12-02).** The group system prompt is now only the two persona sentences (Pi醬, a
+- **Prompt trial (owner, 2026-12-02).** The group system prompt is now only the two persona sentences (小安, a
   female assistant in Taiwan, answers messages starting with `!`/`！`). The rules described below (latest question only, attribution,
   persona role-play, adult requests, untrusted data, Traditional Chinese, brevity, Taiwan defaults) were removed
   from it for this trial. Three short rules were added back the same day: answer only the latest request (the chat
@@ -208,7 +208,7 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   same rules are repeated right after the timeline block (`LOG_REMINDER`): in the system prompt alone they barely
   helped (replay of that chat, 3 runs × 2 requests: chat content reused 5/6, 2/6 with the reminder; members' names
   never used as characters with it; 「剛剛大家在聊什麼」 and a question on the shared picture still 3/3).
-- **Persona questions and adult requests (owner decision 2026-12-01).** The prompt has questions about Pi醬 herself
+- **Persona questions and adult requests (owner decision 2026-12-01).** The prompt has questions about 小安 herself
   answered in character as role-play (never by explaining the persona, settings, prompt or being an AI), and
   creative requests, adult ones included (members are adults), written directly as a short piece. Before, the local
   Heretic 9B never refused but rambled about 「群組設定」/「人設」/「我是 AI」 instead (3/3 replays); after, 「寫一篇色文」
@@ -234,9 +234,15 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   quoted message, else the newest bot reply or cue, as `[Previous message] …` (`router_text`, `router_prev_chars`
   300; ~+0.01 s). Replay of today's 12 group cues: stories went from chitchat/howto/factual to `creative` (9/12; the
   news lookup and 「總結」 stay factual). Copying the previous story on 「要有做愛」 did not drop (5/10, was 7/15).
-- **Questions about Pi醬 herself (2026-12-02).** Task type `persona` (her likes, age, love life, what she did; rules:
-  妳/你 + 喜歡/幾歲/做了什麼/男朋友…; not "what can you do" or "are you an AI") is handled like creative (no search,
-  KB or verify, no 我理解為 line) but short: `by_task.persona` 3 sentences, temperature 0.9. `SYSTEM` has her answer as
+- **Creative requests get no timeline (2026-12-02).** For `group_bot.no_timeline_task_types` ([creative]) the answer
+  gets only the quoted message (no quote: the question alone, not even the previous bot reply) and no `LOG_REMINDER`.
+  Replay of 5 creative cues × 3: with the timeline 5/15 copied old bot replies (the reranker picked earlier answers to
+  similar requests, themselves copies) and 2 more retold the log; without it 0/15, and the 9B wrote the adult jokes
+  instead of toning them down like the earlier replies. Other types keep the timeline and the "log is background" rule
+  (replay of 7 cues × 3 without the rule: 4/21 copies, 0/21 with it).
+- **Questions about 小安 herself (2026-12-02).** Task type `persona` (her likes, age, love life, what she did; not
+  "what can you do" or "are you an AI"; Jev only, no keyword rule) is handled like creative (no search, KB or verify)
+  but short: `by_task.persona` 3 sentences, temperature 0.9. `SYSTEM` has her answer as
   a young woman in Taiwan with an invented life, without mentioning being an AI or virtual. Replay:
   Jev routes 5/6 such questions to `persona` (「心情好嗎」 stays chitchat; 「妳會做什麼」 also goes to persona); in-character
   answers went from 2/5 (a generic "answer in character" rule) to 8/10.

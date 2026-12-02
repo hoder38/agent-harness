@@ -641,6 +641,13 @@ async def test_cloud_reasoning_gets_extra_room_and_an_empty_capped_reply_is_retr
     assert llm.max_tokens[-2:] == [1400, 2800]
 
 
+async def test_cloud_reply_with_no_text_and_finish_reason_stop_is_retried(make, policy):
+    pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only"}}
+    g, llm, _ = make({"plan_search": {"needs_web": False}, "compose": ["", "1598"]}, pol=pol)
+    out, _ = await run(g, inp("23+75x21是多少", model="cloud_fast"))
+    assert llm.calls.count("compose") == 2 and out["answer"]["text"].endswith("1598")
+
+
 async def test_cloud_turn_rewrites_on_the_local_rewriter_or_not_at_all(redis, policy):
     history = [HumanMessage("Hitman Absolution 有哪些關卡", id="h0"), AIMessage("共 20 關。", id="a0")]
     seen_kb = []

@@ -445,9 +445,9 @@ def build_grounded_graph(
             msg = await run_llm.bind(max_tokens=max_tokens, extra_body={"think": False}, **nothink_sampling).ainvoke(
                 prompt, config={"tags": tags, "run_name": f"{task}_nothink"})
             text = _text(msg.content)
-        elif model not in LOCAL_MODELS and not text.strip() \
-                and (getattr(msg, "response_metadata", None) or {}).get("finish_reason") == "length":
-            # Hidden reasoning used the whole cap: retry once with double room.
+        elif model not in LOCAL_MODELS and not text.strip():
+            # Hidden reasoning used the whole cap (finish_reason length), or the model ended with no visible text
+            # (finish_reason stop, seen 2026-12-02 on cloud_fast): retry once with double room.
             msg = await run_llm.bind(max_tokens=kw["max_tokens"] * 2).ainvoke(
                 prompt, config={"tags": tags, "run_name": f"{task}_retry"})
             um = getattr(msg, "usage_metadata", None) or {}
@@ -669,7 +669,7 @@ def build_grounded_graph(
     def echo_line(s: GroundedState) -> str:
         """"我理解為：<task label>—「<owner's words>」", from the router's type and the request (no LLM call)."""
         t = s.get("task_type")
-        if not s.get("feedback") and (not t or t in ("chitchat", "persona") or t not in TASK_LABELS):
+        if not s.get("feedback") and (not t or t == "chitchat" or t not in TASK_LABELS):
             return ""
         lang = lang_of(s.get("question", ""))
         said = media_display(s.get("question", "").split("\n[Assistant asked]")[0])   # 📎 names, not file text

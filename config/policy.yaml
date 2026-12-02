@@ -218,7 +218,7 @@ answer_style:
   by_task:
     creative: { max_sentences: 8, max_tokens: 800, temperature: 0.95 }
     chitchat: { temperature: 0.8 }
-    persona: { max_sentences: 3, temperature: 0.9 }   # questions about Pi醬 herself: short in-character answers
+    persona: { max_sentences: 3, temperature: 0.9 }   # questions about 小安 herself: short in-character answers
 
 # Rolling compaction (app/history.py, 2026-11-09): older turns are folded into one running summary per thread
 # (local model, background queue, after the reply); the model sees summary + the turns after it verbatim.
@@ -269,7 +269,7 @@ media:
     model: large-v3-turbo             # faster-whisper; CUDA fp16 in every GPU state, CPU int8 if CUDA fails
     cpu_threads: 8
     beam_size: 5
-    initial_prompt: 以下是繁體中文的句子。
+    initial_prompt: 以下是繁體中文的句子,對象是助理小安。
     keep_alive_s: 300                 # unload after this idle time (also while GAMING: only Qwen is unloaded)
   image:
     max_side: 1280                    # downscale before the vision model (EXIF always stripped)
@@ -310,6 +310,7 @@ group_bot:
   max_images: 50               # pictures kept on disk per session (older ones keep only their text)
   image_chars: 800             # OCR + caption kept per picture
   voice_chars: 2000            # transcript kept per voice message
+  voice_wake: true             # a voice message whose transcript starts with 小安 (homophones allowed) is a cue
   extract_timeout_s: 120
   media_wait_s: 15             # a cue waits this long for pictures/voice still being read
   deadline_s: 35               # the reply token lasts about a minute; past this a short "too slow" reply
@@ -329,6 +330,8 @@ group_bot:
   fallback_recent: 16          # no match (vague 「週末要幹嘛」 scored ≤ 0.001) or reranker down: the newest this many
   bot_reply_chars: 40          # older bot replies (not the newest / quoted) cut to this, links removed
   router_prev_chars: 300       # the router also gets the quoted message, else the previous bot reply / cue (2026-12-02)
+  no_timeline_task_types: [creative]   # only the quoted message, no timeline (2026-12-02 replay: stories and jokes
+                               # copied old bot replies 5/15 with the timeline, 0/15 without)
   full_context_words: "聊了?什麼|聊啥|在聊|講了?什麼|總結|摘要|整理|重點|懶人包|summar|recap"   # -> every entry,
                                # unless a message is quoted ("這在講什麼" about the quoted link)
   cloud_model: cloud_fast      # GPU FREE: the router's tier (cloud_strong → this); not FREE: this. Only under cloud_usd_daily

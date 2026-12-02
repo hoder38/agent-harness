@@ -216,10 +216,6 @@ _BUY_RE = re.compile(r"想買|要買|購買|哪裡買|在哪買|下單|預算|\d
                      re.IGNORECASE)
 _CREATIVE_RE = re.compile(r"故事|小說|劇本|笑話|情節|續寫|角色扮演|寫一[篇首段則個]|[作寫]詩|\b(story|poem|joke)\b",
                           re.IGNORECASE)
-# A question to the assistant about herself (no capability or "are you an AI" questions).
-_PERSONA_RE = re.compile(r"(妳|你|pi醬).{0,4}(喜歡|討厭|愛吃|最愛|幾歲|年紀|生日|住在|住哪|做了什麼|在做什麼|在幹嘛|心情|"
-                         r"興趣|男朋友|女朋友|長什麼樣)|\b(how old are you|do you (like|love|hate)|what did you do)\b",
-                         re.IGNORECASE)
 _HOWTO_RE = re.compile(r"怎麼|如何|步驟|教學|設定|\bhow (do|to|can)\b|\bsteps?\b", re.IGNORECASE)
 
 
@@ -228,8 +224,6 @@ def rule_task_type(text: str) -> str:
         return "shopping"
     if _CREATIVE_RE.search(text):
         return "creative"
-    if _PERSONA_RE.search(text):
-        return "persona"
     if _HOWTO_RE.search(text):
         return "howto"
     return "advice"
