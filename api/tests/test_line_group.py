@@ -196,13 +196,12 @@ async def test_sticker_keywords_edit_and_unsend(redis, bot):
     await bot.send(ev(2, "改過了", etype="messageEdited", ts=T0 + 5))
     await bot.send(ev(3, mtype="image"))
     sid, es = await _timeline(redis)
-    assert [lg.render(e).split(": ", 1)[1] for e in es[:2]] == ["[貼圖] Happy, OK, Yes", "改過了 (已編輯)"]
+    assert [lg.render(e).split(": ", 1)[1] for e in es[:2]] == ["[貼圖] Happy, OK, Yes", "原本"]
     unsend = {"type": "unsend", "webhookEventId": "U3", "timestamp": int(T0 * 1000) + 9,
               "source": {"type": "group", "groupId": GID, "userId": "Ualice"}, "unsend": {"messageId": "3"}}
     await bot.send(unsend)
     _, es = await _timeline(redis)
-    assert [e["id"] for e in es] == ["1", "2"]
-    assert not (bot.tmp / "line-group" / GID / sid / "3").exists()
+    assert [e["id"] for e in es] == ["1", "2", "3"]
     assert bot.replies == []
 
 
@@ -211,6 +210,8 @@ async def test_edit_that_adds_at_bot_is_answered_once(redis, bot):
     await bot.send(ev(1, "@bot 天氣如何", etype="messageEdited", ts=T0 + 1, self_mention=True))
     await bot.send(ev(1, "@bot 天氣如何?", etype="messageEdited", ts=T0 + 2, self_mention=True))
     assert [t for t, _ in bot.replies] == ["R1"]
+    _, es = await _timeline(redis)
+    assert es[0]["text"] == "天氣如何" and not es[0].get("edited")
 
 
 async def test_groups_without_the_owner_are_left(redis, bot, monkeypatch):
@@ -368,8 +369,8 @@ async def test_long_timeline_keeps_recent_quoted_and_relevant_and_cuts_old_bot_r
     es = _tl(130, bot_every=5)
     out = await lg.select_entries(es, "問題", quoted_id="50")
     ids = [x["id"] for x in out if isinstance(x, dict)]
-    assert ids == ["3", "50"] + [str(i) for i in range(122, 130)]
-    assert out[0] == 3 and sum(x for x in out if isinstance(x, int)) == 130 - len(ids)
+    assert ids == ["2", "3", "4", "49", "50", "51"] + [str(i) for i in range(122, 130)]   # ±1 around match, quote
+    assert out[0] == 2 and sum(x for x in out if isinstance(x, int)) == 130 - len(ids)
     bots = {x["id"]: x["text"] for x in out if isinstance(x, dict) and x["type"] == "bot"}
     assert bots["50"] == es[50]["text"] and bots["125"] == es[125]["text"]     # quoted, newest: whole
     short = {x["id"]: x["text"] for x in await lg.select_entries(es[:16], "問題", None)}
@@ -378,9 +379,16 @@ async def test_long_timeline_keeps_recent_quoted_and_relevant_and_cuts_old_bot_r
     async def down(q, docs):
         return None
 
-    monkeypatch.setattr(embed, "rerank", down)                     # reranker down: recent + quoted only
+    monkeypatch.setattr(embed, "rerank", down)                     # reranker down: the newest fallback_recent
     ids = [x["id"] for x in await lg.select_entries(es, "問題", None) if isinstance(x, dict)]
-    assert ids == [str(i) for i in range(122, 130)]
+    assert ids == [str(i) for i in range(114, 130)]
+
+    async def unrelated(q, docs):
+        return [0.001] * len(docs)
+
+    monkeypatch.setattr(embed, "rerank", unrelated)                # nothing scores well: the same fallback
+    ids = [x["id"] for x in await lg.select_entries(es, "週末要幹嘛", None) if isinstance(x, dict)]
+    assert ids == [str(i) for i in range(114, 130)]
     assert len(await lg.select_entries(es, "剛剛大家在聊什麼", None)) == 130   # summary question: everything
     assert len(await lg.select_entries(es, "這在講什麼", "50")) < 130          # ... unless it quotes one
     assert len(await lg.select_entries(es[:16], "問題", None)) == 16          # short: everything

@@ -7,7 +7,8 @@ Teams front end. Settings: policy `group_bot` + `group_bot.channels.teams`.
 - 1:1 (personal) chats are ignored. A chat the owner (TEAMS_OWNER_AAD_ID) is not in is ignored (a bot cannot
   leave a Teams chat by API); `allowed_groups` (conversation ids) always pass.
 - Session, timeline, pictures, router, model, spend cap and answering are the LINE group bot's (shared code);
-  Redis keys are `lg:teams:<conversation id>:…`. Edits update the stored text, deletes drop it.
+  Redis keys are `lg:teams:<conversation id>:…`. Edits and deletes leave the stored history as it was (an edit
+  that adds the @mention is still answered once).
 """
 import html
 import logging
@@ -121,11 +122,7 @@ async def _handle(activity: dict[str, Any], arq: Any) -> None:
         return
     mid = str(activity.get("id"))
     if atype == "messageDelete":
-        if sid := await r.hget(lg._meta_key(cid), "sid"):
-            for e in await lg.entries(r, cid, sid):
-                if e["id"] == mid or e["id"].startswith(mid + ":"):
-                    await lg.drop_entry(r, cid, sid, e["id"])
-        return
+        return   # owner decision 2026-12-02: the history keeps deleted messages as they were
     if atype == "messageUpdate":
         await _edited(r, activity, cid)
         return
@@ -165,11 +162,11 @@ async def _edited(r, activity: dict[str, Any], cid: str) -> None:
     if e is None or e.get("type") != "text":
         return
     p = parse(activity)
-    cue = p["cue"] and not e.get("answered")
-    e.update(text=p["text"], edited=True, **({"answered": True, "q": p["q"]} if cue else {}))
+    if not p["cue"] or e.get("answered"):
+        return   # the stored text stays as first sent
+    e.update(answered=True, q=p["q"])
     await lg.put_entry(r, cid, sid, e, new=False)
-    if cue:
-        lg._spawn(answer(cid, sid, e, activity))
+    lg._spawn(answer(cid, sid, e, activity))
 
 
 async def _download(cid: str, sid: str, iid: str, url: str) -> Path:

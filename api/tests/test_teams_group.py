@@ -142,8 +142,7 @@ async def test_quote_reply_edit_delete_and_picture(redis, tbot):
     await tbot.send(act(2, "改過了", atype="messageUpdate", ts="2026-12-01T09:01:00Z"))
     await tbot.send(act(1, atype="messageDelete"))
     _, es = await _timeline(redis)
-    assert next(e for e in es if e["id"] == "2")["text"] == "改過了" and "1" not in [e["id"] for e in es]
-    assert not [p for p in (tbot.tmp / "line-group").rglob("1")]
+    assert next(e for e in es if e["id"] == "2")["text"] == "第二則" and "1" in [e["id"] for e in es]
 
 
 async def test_edit_adding_the_mention_is_a_cue_once(redis, tbot):
@@ -151,6 +150,8 @@ async def test_edit_adding_the_mention_is_a_cue_once(redis, tbot):
     await tbot.send(act(1, "<at>Pi醬</at> 天氣", atype="messageUpdate", mention=True, ts="2026-12-01T09:01:00Z"))
     await tbot.send(act(1, "<at>Pi醬</at> 天氣?", atype="messageUpdate", mention=True, ts="2026-12-01T09:02:00Z"))
     assert len(tbot.sent) == 1
+    _, es = await _timeline(redis)
+    assert es[0]["text"] == "天氣" and es[0]["q"] == "天氣"
 
 
 def test_picture_token_only_goes_to_connector_hosts():

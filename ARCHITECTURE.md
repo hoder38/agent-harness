@@ -167,8 +167,8 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   appended 「搜尋結果：」/「來源：」 links (`line_group.strip_links`, 2026-12-01: they cost context on every later
   turn); a quoted bot reply keeps them. Oldest entries go first past
   `max_history_tokens` (12k, chars / 1.3, counted without those links), with their picture; only the newest `max_images` pictures stay on disk.
-- **Edits and unsends.** `messageEdited` replaces the stored text (marked edited); `unsend` deletes the entry and
-  its file (LINE asks that unsent content becomes unusable).
+- **Edits and unsends (owner decision 2026-12-02).** LINE `messageEdited` and `unsend` (and Teams `messageUpdate`/`messageDelete`) leave the stored history as
+  it was (the original text, picture or voice stays); an edit that newly adds `@bot` is still answered once.
 - **Preprocessing.** Pictures and voice are downloaded to `/files/line-group/<chat>/<sid>/<msg id>` and read by
   the media-worker function `extract_file(path, kind)` (no attachments row, nothing cached; the path must stay under
   `line-group/`): the same OCR/caption and Whisper as §5.
@@ -186,7 +186,7 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   authority ranking, page reading (local tiers always; cloud tiers when SearXNG answered) and the code-appended
   `search_links` (5) list as the chat. Before, a tool loop with only snippets left the links to the model, which
   mostly dropped them. Group differences (`line_group.group_policy`, `run_graph`): the group's own system prompt
-  (`base_system`, not the owner's assistant; persona Pi醬, a friendly woman just out of university, tone only); messages = the timeline + quoted message as one `<untrusted>` block,
+  (`base_system`, not the owner's assistant; persona Pi醬, a female assistant based in Taiwan, tone only); messages = the timeline + quoted message as one `<untrusted>` block,
   then the question; no clarifying questions or intent confirmation (a group cannot answer back); shopping, KB and
   memories off (`kb`/`recall` return nothing); no history summary; the chat's "我理解為" echo line dropped; a quoted
   picture goes to cloud tiers as the image. Search is `group_search`: Brave until this month's Brave count (all
@@ -199,6 +199,10 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   @Pi醬 question is not sharing it; 助理(你) lines are its own); when unsure, no name (2026-12-01: 「聊什麼」 credited
   the Dcard link to the member who asked about it; 5 replays after the rule: the sharer named right 2×, wrong 1×,
   names no longer transliterated).
+- **Prompt trial (owner, 2026-12-02).** The group system prompt is now only the two persona sentences (Pi醬, a
+  female assistant in Taiwan, answers @mentions). The rules described below (latest question only, attribution,
+  persona role-play, adult requests, untrusted data, Traditional Chinese, brevity, Taiwan defaults) were removed
+  from it for this trial.
 - **Persona questions and adult requests (owner decision 2026-12-01).** The prompt has questions about Pi醬 herself
   answered in character as role-play (never by explaining the persona, settings, prompt or being an AI), and
   creative requests, adult ones included (members are adults), written directly as a short piece. Before, the local
@@ -211,8 +215,12 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   quoted entry, and up to `top_k` (6) older member messages that the local reranker (`rag.embed.rerank`, 100 docs
   per call, batches run concurrently, ~0.5 s for 240 entries) scores ≥ `min_score` (0.015) and ≥
   `min_score_ratio` (0.2) × the best score against the question (+ the quoted text). Relevance on chat lines shifts
-  a lot with wording (adding 怎樣 moved the related ones 0.15 → 0.04), so recency is the floor. Kept entries stay
-  old → new with `(中略 N 則)` for gaps. If the reranker fails, recency only; never a cloud model. Bot replies other
+  a lot with wording (adding 怎樣 moved the related ones 0.15 → 0.04), so recency is the floor. Each match and the
+  quoted entry also keep `neighbors` (1) entries on each side; when nothing matches or the reranker fails, the
+  newest `fallback_recent` (16) are kept (2026-12-02, synthetic 24-line chat: 「那家店要排多久」 kept 排隊要多久 but
+  not the answer 大概四十分鐘; 「我們週末要幹嘛」 scored ≤ 0.001 everywhere; about +150–250 tokens, no extra
+  reranker calls). Kept entries stay
+  old → new with `(中略 N 則)` for gaps. Never a cloud model. Bot replies other
   than the newest and the quoted one are cut to `bot_reply_chars` (40) without links, and never reranked. Nothing is
   stored and no memory is read.
 - **No question rewrite in groups (2026-12-01).** `run_graph` sets `no_clarify`, which also skips
@@ -260,8 +268,8 @@ channel in the graph and the `<untrusted source="teams_group">` block.
   quote (`<blockquote itemtype="http://schema.skype.com/Reply" itemid="<id>">`) is cut from the text and becomes
   the quoted entry. Inline pictures (`image/*` attachments, ≤ 5, `media.max_mb.teams` 20 MB) are read like LINE's
   (OCR + caption); the entry id is the message id for a picture-only message, else `<id>:img<n>`. No voice.
-  `messageUpdate` replaces the text (an edit adding @bot answers once), `messageDelete` drops the message and its
-  pictures.
+  `messageUpdate` and `messageDelete` leave the stored history as it was, like LINE (an edit adding @bot still
+  answers once).
 - **Cue and reply.** A mention entity whose `mentioned.id` is the bot (`recipient.id`). A typing indicator, then
   the answer as a reply to the cue (in the channel thread) beginning with `<at>asker</at>` and a mention entity;
   ≤ 5 messages of 4000 chars; the bot's message ids are stored so quoting them works. No reply token, so

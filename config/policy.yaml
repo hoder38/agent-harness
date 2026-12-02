@@ -316,6 +316,9 @@ group_bot:
   top_k: 6                     # ... up to this many older member messages scored by the local reranker
   min_score: 0.015             # bge-reranker on group chat: related 0.03-0.6, unrelated 0.000-0.01, and
   min_score_ratio: 0.2         # ≥ this × the best score (adding 怎樣 moved the related ones 0.15 -> 0.04)
+  neighbors: 1                 # each match and the quoted entry also keep this many entries on each side (2026-12-02:
+                               # 「那家店要排多久」 kept the question 排隊要多久 but not its answer 大概四十分鐘)
+  fallback_recent: 16          # no match (vague 「週末要幹嘛」 scored ≤ 0.001) or reranker down: the newest this many
   bot_reply_chars: 40          # older bot replies (not the newest / quoted) cut to this, links removed
   full_context_words: "聊了?什麼|聊啥|在聊|講了?什麼|總結|摘要|整理|重點|懶人包|summar|recap"   # -> every entry,
                                # unless a message is quoted ("這在講什麼" about the quoted link)
