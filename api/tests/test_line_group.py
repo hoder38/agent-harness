@@ -1,4 +1,4 @@
-"""LINE group bot (§4b): cue only on @bot, reply-only with @mention, session reset, token trim, edits/unsends,
+"""LINE group bot (§4b): cue only on a leading ! or ！, reply-only with @mention, session reset, token trim, edits/unsends,
 stickers, media preprocessing, the chat's grounded answering (rewrite, search, pages, links), Brave → SearXNG, and
 no owner memory/notes."""
 import json
@@ -29,13 +29,14 @@ class FakeLLM:
     `tasks` by task name, default "{}"."""
 
     def __init__(self, script):
-        self.script, self.tasks, self.seen, self.tools = list(script), {}, [], set()
+        self.script, self.tasks, self.seen, self.tools, self.bound = list(script), {}, [], set(), []
 
     def bind_tools(self, tools, **kw):
         self.tools |= {t.name for t in tools}
         return self
 
     def bind(self, **kw):
+        self.bound.append(kw)
         return self
 
     async def ainvoke(self, msgs, config=None, **kw):
@@ -117,11 +118,13 @@ async def _timeline(r):
     return sid, await lg.entries(r, sid=sid, cid=GID)
 
 
-async def test_only_at_bot_is_a_cue_and_reply_mentions_and_quotes(redis, bot):
+async def test_only_a_bang_prefix_is_a_cue_and_reply_mentions_and_quotes(redis, bot):
     await bot.send(ev(1, "午餐吃什麼"))
-    await bot.send(ev(2, "看這個", quotedMessageId="1"))         # a quote without @bot is not a cue
+    await bot.send(ev(2, "看這個", quotedMessageId="1"))         # a quote without ! is not a cue
+    await bot.send(ev(4, "@bot 你好", self_mention=True))        # an @mention alone is not a cue any more
+    await bot.send(ev(5, "!!!"))                                 # nothing after the cue
     assert bot.replies == []
-    await bot.send(ev(3, "@bot 剛剛說什麼", uid="Ubob", self_mention=True, quotedMessageId="1"))
+    await bot.send(ev(3, "!剛剛說什麼", uid="Ubob", quotedMessageId="1"))
     (token, msgs), = bot.replies
     assert token == "R3"
     m = msgs[0]
@@ -147,9 +150,9 @@ async def test_owner_one_to_one_chat_is_off_and_owner_in_a_group_is_a_member(red
     e["source"] = {"type": "user", "userId": "Uowner"}
     await line_route.handle_event(e, None)
     assert submitted == [] and await redis.hget(lg._meta_key(GID), "sid") is None
-    await bot.send(ev(10, "@bot hi", uid="Uowner", self_mention=True))
+    await bot.send(ev(10, " ！ hi", uid="Uowner"))
     assert submitted == [] and bot.replies[0][0] == "R10"
-    assert bot.routed == ["hi"]          # the router gets the question without the @bot mention
+    assert bot.routed == ["hi"]          # the router gets the question without the ！ prefix
 
 
 async def test_session_resets_only_after_idle_hour_and_a_day_since_last_reset(redis, bot):
@@ -205,10 +208,10 @@ async def test_sticker_keywords_edit_and_unsend(redis, bot):
     assert bot.replies == []
 
 
-async def test_edit_that_adds_at_bot_is_answered_once(redis, bot):
+async def test_edit_that_adds_the_bang_is_answered_once(redis, bot):
     await bot.send(ev(1, "天氣如何"))
-    await bot.send(ev(1, "@bot 天氣如何", etype="messageEdited", ts=T0 + 1, self_mention=True))
-    await bot.send(ev(1, "@bot 天氣如何?", etype="messageEdited", ts=T0 + 2, self_mention=True))
+    await bot.send(ev(1, "!天氣如何", etype="messageEdited", ts=T0 + 1))
+    await bot.send(ev(1, "!天氣如何?", etype="messageEdited", ts=T0 + 2))
     assert [t for t, _ in bot.replies] == ["R1"]
     _, es = await _timeline(redis)
     assert es[0]["text"] == "天氣如何" and not es[0].get("edited")
@@ -225,7 +228,7 @@ async def test_groups_without_the_owner_are_left(redis, bot, monkeypatch):
 
     monkeypatch.setattr(lg.line, "member_name", member_name)
     monkeypatch.setattr(lg.line, "leave", leave)
-    await bot.send(ev(1, "@bot hi", self_mention=True))
+    await bot.send(ev(1, "!hi"))
     assert left == [GID] and bot.replies == [] and await redis.hget(lg._meta_key(GID), "sid") is None
 
 
@@ -243,7 +246,7 @@ async def test_search_reads_pages_and_appends_five_links(redis, bot, monkeypatch
     bot.route_out.update(task_type="lookup", needs_web=0.9)
     bot.llm.tasks["plan_search"] = '{"entity": null, "queries": [{"query": "台北 明天 天氣", "freshness": null}]}'
     bot.llm.script[:] = [AIMessage("明天晴天")]
-    await bot.send(ev(1, "@bot 台北明天天氣", self_mention=True))
+    await bot.send(ev(1, "!台北明天天氣"))
     assert calls == [("台北 明天 天氣", {"count": 5, "freshness": None, "providers": ("brave",),
                                        "soft_caps": {"brave": 500}})]
     assert len(bot.fetched) == 2                                      # the local model reads the top pages
@@ -256,7 +259,7 @@ async def test_search_reads_pages_and_appends_five_links(redis, bot, monkeypatch
     bot.route_out.update(task_type="chitchat", needs_web=0.0)
     bot.llm.script[:] = [AIMessage("好")]
     bot.llm.seen.clear()
-    await bot.send(ev(2, "@bot 謝謝", self_mention=True))
+    await bot.send(ev(2, "!謝謝"))
     timeline = "\n".join(str(m.content) for _, ms in bot.llm.seen for m in ms)
     assert "助理(你): 明天晴天" in timeline and "搜尋結果" not in timeline and "https://x" not in timeline
     bot_entry = next(e for e in await lg.entries(redis, GID, await redis.hget(lg._meta_key(GID), "sid"))
@@ -277,7 +280,7 @@ async def test_follow_up_is_resolved_from_the_timeline(redis, bot, monkeypatch):
     await bot.send(ev(1, "九合一選後有八席立委要補選"))
     bot.llm.tasks["plan_search"] = '{"queries": [{"query": "九合一 立委補選 八席 名單"}]}'
     bot.llm.script[:] = [AIMessage("名單")]
-    await bot.send(ev(2, "@bot 哪八位", uid="Ubob", self_mention=True))
+    await bot.send(ev(2, "!哪八位", uid="Ubob"))
     # no rewrite (it translated questions and took subjects from unrelated chat, 2026-12-01): the search plan
     # reads the timeline and the question as asked
     assert bot.llm.calls()[0] == "plan_search" and "resolve_request" not in bot.llm.calls()
@@ -297,8 +300,50 @@ async def test_chitchat_is_not_searched(redis, bot, monkeypatch):
     monkeypatch.setattr(search_backend, "run_search", run_search)
     bot.route_out.update(task_type="chitchat", needs_web=0.9)
     bot.llm.script[:] = [AIMessage("你好")]
-    await bot.send(ev(1, "@bot 你好", self_mention=True))
+    await bot.send(ev(1, "!你好"))
     assert bot.llm.calls() == ["compose"] and bot.replies[0][1][0]["text"] == "{asker} 你好"
+
+
+async def test_creative_follow_up_is_routed_with_what_it_continues_and_written_longer_and_warmer(redis, bot,
+                                                                                                 monkeypatch):
+    from app.tools import search_backend
+
+    async def run_search(q, params, **kw):
+        raise AssertionError("searched")
+
+    monkeypatch.setattr(search_backend, "run_search", run_search)
+    bot.llm.script[:] = [AIMessage("從前從前有一隻貓。")]
+    await bot.send(ev(1, "!講一個貓的故事"))
+    await bot.send(ev(2, "今天好熱", uid="Ubob"))
+    bot.route_out.update(task_type="creative", needs_web=0.9)
+    bot.llm.script[:] = [AIMessage("後來貓去旅行了。")]
+    await bot.send(ev(3, "!後續呢"))
+    assert bot.routed[-1] == "[Previous message] 從前從前有一隻貓。\n[Current message] 後續呢"
+    compose = [kw for kw in bot.llm.bound if kw.get("extra_body")][-1]
+    assert compose["max_tokens"] == 800 and compose["temperature"] == 0.95 and compose["top_p"] == 0.8
+    assert "at most 8 short sentences" in [m for t, m in bot.llm.seen if t == "compose"][-1][0].content
+    await bot.send(ev(4, "!再寫一個", quotedMessageId="2"))       # a quote is what it continues
+    assert bot.routed[-1] == "[Previous message] 今天好熱\n[Current message] 再寫一個"
+
+
+async def test_question_about_pi_herself_is_a_short_in_character_answer_without_search(redis, bot, monkeypatch):
+    from app.gates.jev_router import rule_task_type
+    from app.tools import search_backend
+
+    assert [rule_task_type(q) for q in ("Pi醬妳喜歡吃什麼", "妳今天做了什麼", "你會做什麼", "你覺得這支手機好嗎")] == [
+        "persona", "persona", "advice", "advice"]
+
+    async def run_search(q, params, **kw):
+        raise AssertionError("searched")
+
+    monkeypatch.setattr(search_backend, "run_search", run_search)
+    bot.route_out.update(task_type="persona", needs_web=0.9)
+    bot.llm.script[:] = [AIMessage("Pi醬最喜歡滷肉飯！")]
+    await bot.send(ev(1, "!妳喜歡吃什麼"))
+    compose = [kw for kw in bot.llm.bound if kw.get("extra_body")][-1]
+    assert compose["temperature"] == 0.9
+    assert "at most 3 short sentences" in [m for t, m in bot.llm.seen if t == "compose"][-1][0].content
+    assert "do not mention being an AI" in bot.llm.prompt("compose")[0].content
 
 
 async def test_link_question_reads_the_page_keeps_the_timeline_and_searches_only_when_readable(redis, bot,
@@ -316,7 +361,7 @@ async def test_link_question_reads_the_page_keeps_the_timeline_and_searches_only
     await bot.send(ev(1, "另一個故事 馬尾短裙妹"))
     await bot.send(ev(2, "這篇好扯 https://ok.tw/p/1?x=y", uid="Ubob"))
     bot.llm.script[:] = [AIMessage("文章在說…")]
-    await bot.send(ev(3, "@bot 描述內文", self_mention=True, quotedMessageId="2"))
+    await bot.send(ev(3, "!描述內文", quotedMessageId="2"))
     assert bot.fetched[0] == "https://ok.tw/p/1?x=y"
     msgs = bot.llm.prompt("compose")
     prompt = "\n".join(str(m.content) for m in msgs)
@@ -332,7 +377,7 @@ async def test_link_question_reads_the_page_keeps_the_timeline_and_searches_only
     bot.llm.seen.clear()
     searched.clear()
     bot.llm.script[:] = [AIMessage("讀不到")]
-    await bot.send(ev(4, "@bot 描述https://www.dcard.tw/f/r/p/2內容", self_mention=True))
+    await bot.send(ev(4, "!描述https://www.dcard.tw/f/r/p/2內容"))
     prompt = "\n".join(str(m.content) for m in bot.llm.prompt("compose"))
     assert "連結 https://www.dcard.tw/f/r/p/2:讀不到" in prompt and searched == [] \
         and "plan_search" not in bot.llm.calls()
@@ -398,7 +443,7 @@ async def test_quoted_picture_goes_to_the_cloud_model(redis, bot, monkeypatch):
     await redis.set("gpu_state", "BUSY")                          # → cloud_fast
     await bot.send(ev(1, mtype="image"))
     bot.llm.script[:] = [AIMessage("是菜單")]
-    await bot.send(ev(2, "@bot 這是什麼", self_mention=True, quotedMessageId="1"))
+    await bot.send(ev(2, "!這是什麼", quotedMessageId="1"))
     content = bot.llm.prompt("compose")[-1].content
     assert isinstance(content, list) and content[1]["type"] == "image_url"
     assert "OCR 菜單" in bot.llm.prompt("compose")[1].content
@@ -451,12 +496,12 @@ async def test_never_reads_or_writes_owner_memory_notes_kb_or_history(redis, bot
     bot.route_out.update(task_type="lookup", needs_web=0.9)
     bot.route_out.update(task_type="shopping")                    # shopping is off: answered like a lookup
     bot.llm.script[:] = [AIMessage("拉麵店")]
-    await bot.send(ev(6, "@bot 附近拉麵", self_mention=True))
+    await bot.send(ev(6, "!附近拉麵"))
     assert "https://x.tw" in bot.replies[-1][1][0]["text"]
     assert not any(t.startswith("shop") for t in bot.llm.calls())   # never the owner's shopping prefs
     bot.route_out.update(task_type="chitchat", needs_web=0.0)
     bot.llm.script[:] = [AIMessage("嗨")]
-    await bot.send(ev(7, "@bot 你記得我叫什麼嗎", self_mention=True))
+    await bot.send(ev(7, "!你記得我叫什麼嗎"))
     assert touched == [] and len(bot.replies) == 2
     assert bot.llm.tools == set()
     keys = sorted(k.decode() if isinstance(k, bytes) else k for k in await redis.keys("*"))
@@ -511,7 +556,7 @@ async def test_router_tier_when_gpu_free_cloud_until_the_daily_cap(redis, bot, m
     bot.llm.script[:] = [A("ok", usage_metadata={"input_tokens": 1_000_000, "output_tokens": 0,
                                                   "total_tokens": 1_000_000})] * 5
     for i in range(1, 6):                                         # $0.10 each
-        await bot.send(ev(i, "@bot q", self_mention=True))
+        await bot.send(ev(i, "!q"))
     assert float(await redis.get(lg._spend_key())) == pytest.approx(0.5)
     assert await lg.pick_model(redis, "cloud_fast") == "local_cpu"
     await redis.set("gpu_state", "FREE")
@@ -533,3 +578,11 @@ def test_group_bot_settings_shared_with_channel_overrides(monkeypatch):
     assert "allowed_groups" not in other
     assert "a LINE group chat" in lg.system_prompt() and "a Other group chat" in lg.system_prompt("other")
     assert "{platform}" not in lg.system_prompt("other")
+
+
+def test_drop_repeats_removes_a_looped_answer_but_keeps_short_lines_and_links():
+    story = "某位女同事留了一盞昏黃的燈。她把香水味留在你的外套上！愛情就在這一刻悄然降臨。"
+    assert lg.drop_repeats(story + story) == story
+    assert lg.drop_repeats("好。好。今天很熱。") == "好。好。今天很熱。"
+    tail = "搜尋結果：\n• T — https://x.tw"
+    assert lg.drop_repeats(f"{story}{story}\n\n{tail}") == f"{story}\n\n{tail}"

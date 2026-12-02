@@ -167,13 +167,13 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   turn); a quoted bot reply keeps them. Oldest entries go first past
   `max_history_tokens` (12k, chars / 1.3, counted without those links), with their picture; only the newest `max_images` pictures stay on disk.
 - **Edits and unsends (owner decision 2026-12-02).** LINE `messageEdited` and `unsend` leave the stored history as
-  it was (the original text, picture or voice stays); an edit that newly adds `@bot` is still answered once.
+  it was (the original text, picture or voice stays); an edit that newly adds the `!` cue is still answered once.
 - **Preprocessing.** Pictures and voice are downloaded to `/files/line-group/<chat>/<sid>/<msg id>` and read by
   the media-worker function `extract_file(path, kind)` (no attachments row, nothing cached; the path must stay under
   `line-group/`): the same OCR/caption and Whisper as §5.
-- **Cue.** Only a text with a mention whose `isSelf` is true (a new `@bot` added by an edit counts once). Quoting
-  without `@bot` is not a cue. The answer waits up to `media_wait_s` for pictures/voice still being read.
-- **Router.** The question (text without the `@bot` mention) goes through the chat's router `gates.jev_router.route`
+- **Cue (owner decision 2026-12-02).** Only a text starting with `!` or `！` with a question after it (leading spaces
+  ignored; a cue added by an edit counts once). An `@bot` mention or a quote alone is not a cue. The answer waits up to `media_wait_s` for pictures/voice still being read.
+- **Router.** The question (text without the leading `!`/`！`) goes through the chat's router `gates.jev_router.route`
   (§6): Jev with the same questions on the redacted text, then Qwen (or cloud_fast while GAMING), then rules.
 - **Model.** GPU FREE: the router's tier: `local`, or `cloud_model` for cloud_fast/cloud_strong (never
   cloud_strong). GPU not FREE: `cloud_model`. The cloud is used only while all groups together have spent less than
@@ -199,9 +199,15 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   the Dcard link to the member who asked about it; 5 replays after the rule: the sharer named right 2×, wrong 1×,
   names no longer transliterated).
 - **Prompt trial (owner, 2026-12-02).** The group system prompt is now only the two persona sentences (Pi醬, a
-  female assistant in Taiwan, answers @mentions). The rules described below (latest question only, attribution,
+  female assistant in Taiwan, answers messages starting with `!`/`！`). The rules described below (latest question only, attribution,
   persona role-play, adult requests, untrusted data, Traditional Chinese, brevity, Taiwan defaults) were removed
-  from it for this trial.
+  from it for this trial. Three short rules were added back the same day: answer only the latest request (the chat
+  log is background, not material to retell); creative requests, adult ones included, get a new piece that reuses
+  no chat content; earlier 助理(你) replies may be wrong and are not copied. Without them the 9B answered
+  「講一些色色的故事來聽」 by retelling a picture shared earlier, and the next four requests copied that reply. The
+  same rules are repeated right after the timeline block (`LOG_REMINDER`): in the system prompt alone they barely
+  helped (replay of that chat, 3 runs × 2 requests: chat content reused 5/6, 2/6 with the reminder; members' names
+  never used as characters with it; 「剛剛大家在聊什麼」 and a question on the shared picture still 3/3).
 - **Persona questions and adult requests (owner decision 2026-12-01).** The prompt has questions about Pi醬 herself
   answered in character as role-play (never by explaining the persona, settings, prompt or being an AI), and
   creative requests, adult ones included (members are adults), written directly as a short piece. Before, the local
@@ -222,6 +228,22 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   old → new with `(中略 N 則)` for gaps. Never a cloud model. Bot replies other
   than the newest and the quoted one are cut to `bot_reply_chars` (40) without links, and never reranked. Nothing is
   stored and no memory is read.
+- **Creative requests (2026-12-02).** The router has a `creative` task type (stories, poems, jokes, role-play,
+  continuations; rules: 故事/情節/寫一篇…). It is not searched, not KB-searched, not verified, and its answer uses
+  `answer_style.by_task.creative` (8 sentences, 800 tokens, temperature 0.95; chitchat 0.8). The group router gets the
+  quoted message, else the newest bot reply or cue, as `[Previous message] …` (`router_text`, `router_prev_chars`
+  300; ~+0.01 s). Replay of today's 12 group cues: stories went from chitchat/howto/factual to `creative` (9/12; the
+  news lookup and 「總結」 stay factual). Copying the previous story on 「要有做愛」 did not drop (5/10, was 7/15).
+- **Questions about Pi醬 herself (2026-12-02).** Task type `persona` (her likes, age, love life, what she did; rules:
+  妳/你 + 喜歡/幾歲/做了什麼/男朋友…; not "what can you do" or "are you an AI") is handled like creative (no search,
+  KB or verify, no 我理解為 line) but short: `by_task.persona` 3 sentences, temperature 0.9. `SYSTEM` has her answer as
+  a young woman in Taiwan with an invented life, without mentioning being an AI or virtual. Replay:
+  Jev routes 5/6 such questions to `persona` (「心情好嗎」 stays chitchat; 「妳會做什麼」 also goes to persona); in-character
+  answers went from 2/5 (a generic "answer in character" rule) to 8/10.
+- **Repeated sentences (2026-12-02).** `run_graph` passes the answer through `drop_repeats`: a sentence of ≥ 6
+  characters that already appeared is removed (the local 9B once wrote its whole answer twice); the appended links are
+  left alone. A repeat penalty was replayed instead (`grounding.local_nothink_sampling.repeat_penalty`, supported,
+  not set): no measurable gain, and 1.3 leaked prompt text.
 - **No question rewrite in groups (2026-12-01).** `run_graph` sets `no_clarify`, which also skips
   `resolve_request`; the search plan (`search_history_turns`) and the answer read the selected timeline and the
   question as asked. The 9B rewrite translated questions to English (the answer language follows the rewritten

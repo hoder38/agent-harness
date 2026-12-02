@@ -31,6 +31,10 @@ TASK_TYPES = {
                "cons) without looking up store listings"),
     "factual": "Wants a specific fact, number, date, news or current status",
     "howto": "Wants step-by-step instructions to do, make, fix or use something",
+    "creative": ("Wants a new creative piece written: a story, poem, joke, song, role-play or scene, or a "
+                 "continuation or rewrite of one (後續, 要有…, 再長一點 after a story)"),
+    "persona": ("Asks the assistant about herself as a person: her likes, feelings, age, looks, life or what she "
+                "did or is doing (妳喜歡吃什麼, 妳幾歲, 妳今天做了什麼); not what she can do or whether she is an AI"),
     "chitchat": "Greeting, small talk or feelings, with no information need",
 }
 TASK_LABELS = {
@@ -38,6 +42,8 @@ TASK_LABELS = {
     "advice": {"zh": "知識或建議", "en": "Knowledge or advice"},
     "factual": {"zh": "事實查詢", "en": "Look up a fact"},
     "howto": {"zh": "操作教學", "en": "How-to steps"},
+    "creative": {"zh": "創作", "en": "Creative writing"},
+    "persona": {"zh": "關於助理", "en": "About the assistant"},
     "chitchat": {"zh": "閒聊", "en": "Chat"},
 }
 DIFFICULTY = ["Trivial", "Moderate", "Hard multi-step"]
@@ -208,12 +214,22 @@ _ASSIST_RE = re.compile(
 # Explicit purchase words only; "推薦" alone also asks for advice, so it is not a shopping signal.
 _BUY_RE = re.compile(r"想買|要買|購買|哪裡買|在哪買|下單|預算|\d+\s*元?以[下內]|\b(buy|purchase|order|under \$?\d+)\b",
                      re.IGNORECASE)
+_CREATIVE_RE = re.compile(r"故事|小說|劇本|笑話|情節|續寫|角色扮演|寫一[篇首段則個]|[作寫]詩|\b(story|poem|joke)\b",
+                          re.IGNORECASE)
+# A question to the assistant about herself (no capability or "are you an AI" questions).
+_PERSONA_RE = re.compile(r"(妳|你|pi醬).{0,4}(喜歡|討厭|愛吃|最愛|幾歲|年紀|生日|住在|住哪|做了什麼|在做什麼|在幹嘛|心情|"
+                         r"興趣|男朋友|女朋友|長什麼樣)|\b(how old are you|do you (like|love|hate)|what did you do)\b",
+                         re.IGNORECASE)
 _HOWTO_RE = re.compile(r"怎麼|如何|步驟|教學|設定|\bhow (do|to|can)\b|\bsteps?\b", re.IGNORECASE)
 
 
 def rule_task_type(text: str) -> str:
     if _BUY_RE.search(text):
         return "shopping"
+    if _CREATIVE_RE.search(text):
+        return "creative"
+    if _PERSONA_RE.search(text):
+        return "persona"
     if _HOWTO_RE.search(text):
         return "howto"
     return "advice"

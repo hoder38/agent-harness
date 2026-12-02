@@ -31,7 +31,7 @@ from ..tools import shop as shopmod
 from ..tools import sources as src
 from .grounded_state import Claim, GroundedState, new_budget
 from .. import history
-from .main import BASE_SYSTEM, concise_rule
+from .main import BASE_SYSTEM, CONCISE_RULE, concise_rule
 
 log = logging.getLogger(__name__)
 COMPOSE_NODE = "compose"
@@ -352,6 +352,9 @@ def build_grounded_graph(
     think_tokens = int(g_cfg.get("local_think_tokens", 2048))
     nothink_sampling = {k: float(v) for k, v in (g_cfg.get("local_nothink_sampling") or {}).items()
                         if k in ("temperature", "top_p")}
+    if rp := (g_cfg.get("local_nothink_sampling") or {}).get("repeat_penalty"):
+        # LiteLLM's ollama_chat maps frequency_penalty to Ollama's repeat_penalty (presence_penalty is dropped)
+        nothink_sampling["frequency_penalty"] = float(rp)
     reasoning_tokens = {k: int(v) for k, v in (g_cfg.get("reasoning_tokens") or {}).items()}
     mode = str(g_cfg.get("mode", "verify"))
     cite_pages = int(g_cfg.get("cite_pages", 2))
@@ -364,6 +367,8 @@ def build_grounded_graph(
     concise = concise_rule(policy)
     cite = bool(g_cfg.get("citations", True))  # false: sources are background only, no [n] or sources list
     answer_tokens = int((policy.get("answer_style") or {}).get("max_tokens", 400)) if concise else 1500
+    # answer_style.by_task.<task_type>: max_sentences / max_tokens / temperature / top_p for the final answer
+    by_task = {k: dict(v or {}) for k, v in ((policy.get("answer_style") or {}).get("by_task") or {}).items()}
 
     def now_ms() -> int:
         return int(clock() * 1000)
@@ -398,7 +403,8 @@ def build_grounded_graph(
         return datetime.now(ZoneInfo("Asia/Taipei")).strftime("Current date and time: %Y-%m-%d %H:%M %Z (%A).")
 
     async def call(s: GroundedState, budget: dict, task: str, system: str, msgs: list[AnyMessage],
-                   max_tokens: int, *, final: bool = False, local: bool = False) -> str:
+                   max_tokens: int, *, final: bool = False, local: bool = False,
+                   sampling: dict[str, float] | None = None) -> str:
         """One LLM call with the per-turn USD/time guard; adds the actual cost to `budget`. `local`: run this step
         on `rewriter` (the GPU Qwen) instead of the turn's model."""
         model, run_llm = ("local", rewriter) if local else (s.get("model", "local"), llm)
@@ -425,7 +431,7 @@ def build_grounded_graph(
             if task in local_think and model != "local_cpu":
                 kw["max_tokens"] = max_tokens + think_tokens
             else:
-                kw.update(extra_body={"think": False}, **nothink_sampling)
+                kw.update(extra_body={"think": False}, **{**nothink_sampling, **(sampling or {})})
         else:
             kw["max_tokens"] = max_tokens + reasoning_tokens.get(model, 0)
         prompt = [SystemMessage(f"TASK: {task}\n\n{system}"), *msgs]
@@ -663,7 +669,7 @@ def build_grounded_graph(
     def echo_line(s: GroundedState) -> str:
         """"我理解為：<task label>—「<owner's words>」", from the router's type and the request (no LLM call)."""
         t = s.get("task_type")
-        if not s.get("feedback") and (not t or t == "chitchat" or t not in TASK_LABELS):
+        if not s.get("feedback") and (not t or t in ("chitchat", "persona") or t not in TASK_LABELS):
             return ""
         lang = lang_of(s.get("question", ""))
         said = media_display(s.get("question", "").split("\n[Assistant asked]")[0])   # 📎 names, not file text
@@ -1503,10 +1509,15 @@ def build_grounded_graph(
             rules += (" Sources marked kb: are the owner's own notes and documents: prefer them for questions about "
                       "the owner's own projects, setup and decisions.")
         mem = memory_prompt(s.get("memories") or [])
+        style = by_task.get(s.get("task_type") or "") or {}
+        brief = (CONCISE_RULE.format(sentences=int(style["max_sentences"])) if concise and "max_sentences" in style
+                 else concise)
+        tokens = int(style.get("max_tokens", answer_tokens)) if concise else answer_tokens
+        sampling = {k: float(style[k]) for k in ("temperature", "top_p") if k in style}
         sysmsg = (f"{system_base}\n{now_line()}\n{rules} " + lang_rule(s)
                   + (" Plain text only, no markdown." if s.get("channel") == "line" else "")
                   + (" Keep it very short." if s.get("model") == "local_cpu" else "")
-                  + (f" {concise}" if concise else "") + extra
+                  + (f" {brief}" if brief else "") + extra
                   + (f"\n\n{mem}" if mem else ""))
         blocks = "\n\n".join(f"<untrusted source=\"{f'[{n}] ' if cite else ''}{s['sources'][sid]['final_url']}\">\n"
                              f"{s['sources'][sid]['excerpt']}\n</untrusted>" for sid, n in nums.items())
@@ -1515,8 +1526,8 @@ def build_grounded_graph(
         if s.get("check_failures"):
             q += "\n\nYour previous answer failed these checks; fix them:\n- " + "\n- ".join(s["check_failures"])
         try:
-            body = await call(s, budget, "compose", sysmsg, [*msgs, await with_pictures(s, q)], answer_tokens,
-                              final=True)
+            body = await call(s, budget, "compose", sysmsg, [*msgs, await with_pictures(s, q)], tokens,
+                              final=True, sampling=sampling)
         except Exhausted:
             body = ""
         body = re.sub(r"<think>.*?</think>", "", body, flags=re.S).strip()

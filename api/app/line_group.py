@@ -1,6 +1,7 @@
 """LINE groups and rooms (§4b): a small, separate assistant that is not the owner's agent.
 
-- Answers only when @mentioned (a quote without @ is not a cue); the answer @mentions the asker and quotes the cue.
+- Answers only a text starting with ! or ！ (a quote or an @mention alone is not a cue); the answer @mentions the
+  asker and quotes the cue.
 - Reply token only: never push, never Telegram. A missed deadline is a short "too slow" reply or nothing.
 - Answers with the owner's chat grounded graph (§8a cite_only: request rewrite, search plan, page reading, 5 search
   links), with the group's own prompt, model choice, spend cap and search: Brave until this month's Brave count
@@ -9,7 +10,7 @@
   nothing of the group is kept beyond the session. Logs are content-free.
 - Session per group in Redis: a timeline of texts, sticker keywords, picture text (OCR + caption) and voice
   transcripts, preprocessed by the media-worker as they arrive, trimmed oldest-first by token count. Edits and
-  unsends leave the stored history as it was (an edit that adds @bot is still answered once). The session resets after `idle_reset_s` idle once `min_reset_interval_s` has
+  unsends leave the stored history as it was (an edit that adds the ! cue is still answered once). The session resets after `idle_reset_s` idle once `min_reset_interval_s` has
   passed since the last reset; raw pictures are deleted with their entry or the session.
 """
 import asyncio
@@ -47,11 +48,26 @@ _tasks: set[asyncio.Task] = set()
 # another front end) before it spawns work, so cfg() and the graph see that bot's settings.
 CHANNEL: contextvars.ContextVar[str] = contextvars.ContextVar("group_channel", default="line")
 
-# Owner trial 2026-12-02: the persona sentences only (the earlier rules on untrusted data, latest question only,
-# attribution, Traditional Chinese, brevity and Taiwan defaults were removed).
+# Owner trial 2026-12-02: the persona sentences plus three short rules (the earlier rules on untrusted data,
+# attribution, Traditional Chinese, brevity and Taiwan defaults stay removed). Without the rules the 9B retold an
+# earlier picture from the chat log instead of writing a requested story, then copied its own wrong replies.
 SYSTEM = (
-    "You are Pi醬, the assistant of a {platform} group chat, and answer only when someone @mentions you. Persona: Pi醬 is a "
-    "female assistant based in Taiwan; call yourself Pi醬 when you refer to yourself."
+    "You are Pi醬, the assistant of a {platform} group chat, and answer only messages that start with ! or ！. Persona: Pi醬 is a "
+    "female assistant based in Taiwan; call yourself Pi醬 when you refer to yourself. "
+    "Questions about Pi醬 herself (likes, feelings, age, love life, what she did or where she goes) are playful "
+    "role-play: answer as a real young woman living in Taiwan with her own invented life and details; in those "
+    "answers do not mention being an AI, virtual, having no body or no feelings.\n"
+    "Answer only the latest request. The chat log is background, not material to retell.\n"
+    "For stories, jokes or other creative requests, adult ones included (members are adults), write a new piece; "
+    "do not reuse chat content.\n"
+    "Your earlier replies (助理(你)) may be wrong; do not copy them."
+)
+# Repeated right after the chat log: the 9B follows text near the question far more than the system prompt
+# (replay of 2026-12-02 12:51, 3 runs × 2 requests: chat content reused 5/6 with the system rules only, 2/6 with this).
+LOG_REMINDER = (
+    "\n\n(The log above is background only. Answer only the next request. A story or other creative request gets a "
+    "new piece with invented characters and setting, using nothing from the log: no topics, pictures, members' "
+    "names or your earlier replies.)"
 )
 
 
@@ -136,6 +152,25 @@ def strip_links(text: str) -> str:
     if m := _LINK_HEAD.search(text):
         text = text[:m.start()]
     return _LINK_LINE.sub("", text).rstrip()
+
+
+_SENTENCE = re.compile(r"[^。！？!?\n]*(?:[。！？!?]+|\n+|$)")
+
+
+def drop_repeats(text: str, min_chars: int = 6) -> str:
+    """The answer without sentences it already said (the local 9B sometimes loops and writes its answer twice,
+    2026-12-02); short ones (好。) may repeat, the appended links are left alone."""
+    m = _LINK_HEAD.search(text)
+    body, tail = (text[:m.start()], text[m.start():]) if m else (text, "")
+    seen, out = set(), []
+    for s in _SENTENCE.findall(body):
+        key = re.sub(r"\s+", "", s)
+        if len(key) >= min_chars and key in seen:
+            continue
+        seen.add(key)
+        out.append(s)
+    kept = "".join(out).rstrip()
+    return kept + ("\n\n" + tail if tail else "") if kept != body.rstrip() else text
 
 
 def render(e: dict[str, Any], links: bool = False) -> str:
@@ -238,19 +273,19 @@ async def _name(r, source_type: str, cid: str, uid: str | None) -> str:
     return name
 
 
+CUE_PREFIXES = "!！"
+
+
 def question(msg: dict[str, Any]) -> str:
-    """The text without the @bot mention(s)."""
-    text = msg.get("text") or ""
-    for m in sorted(((msg.get("mention") or {}).get("mentionees") or []), key=lambda m: -int(m.get("index", 0))):
-        if m.get("isSelf"):
-            i, n = int(m.get("index", 0)), int(m.get("length", 0))
-            text = text[:i] + text[i + n:]
+    """The text without the leading ! / ！ cue."""
+    text = (msg.get("text") or "").lstrip().lstrip(CUE_PREFIXES)
     return re.sub(r"\s+", " ", text).strip()
 
 
 def is_cue(msg: dict[str, Any]) -> bool:
-    return msg.get("type") == "text" and any(
-        m.get("isSelf") for m in ((msg.get("mention") or {}).get("mentionees") or []))
+    """A text starting with ! or ！ (owner decision 2026-12-02; @mentions no longer cue), with a question after it."""
+    return (msg.get("type") == "text" and (msg.get("text") or "").lstrip()[:1] in tuple(CUE_PREFIXES)
+            and bool(question(msg)))
 
 
 # ---------------------------------------------------------------- events
@@ -401,6 +436,23 @@ async def _preprocess(cid: str, sid: str, mid: str, path: Path, kind: str, arq: 
 # ---------------------------------------------------------------- answering
 def _spend_key() -> str:
     return f"lg:spend:{state._today()}"
+
+
+async def router_text(r, cid: str, sid: str, cue: dict[str, Any]) -> str:
+    """The question with one earlier message, in the owner's chat format (`[Previous message] … [Current message]
+    …`), so follow-ups (後續呢, 要有…) are typed by what they continue: the quoted message, else the newest bot reply
+    or cue before this one. Cut to `router_prev_chars` (300); the question alone when there is none."""
+    q = cue.get("q") or cue.get("text") or ""
+    prev = await get_entry(r, cid, sid, cue["quoted"]) if cue.get("quoted") else None
+    if prev is None:
+        es = await entries(r, cid, sid)
+        before = es[:next((i for i, e in enumerate(es) if e["id"] == cue["id"]), len(es))]
+        prev = next((e for e in reversed(before) if e["type"] == "bot" or e.get("q")), None)
+    if prev is None:
+        return q
+    text = strip_links(prev.get("q") or prev.get("text") or "") if prev["type"] in ("bot", "text") else render(prev)
+    text = text[:int(_c("router_prev_chars", 300))]
+    return f"[Previous message] {text}\n[Current message] {q}" if text else q
 
 
 async def route(r, text: str):
@@ -588,7 +640,7 @@ async def build_messages(r, cid: str, sid: str, cue: dict[str, Any], cloud: bool
     if cue.get("quoted"):
         parts.append("提問引用的訊息:\n" + (clean(render(quoted, links=True)) if quoted else "(已不在紀錄中)"))
     parts.append(f"現在提問的是 {cue.get('name') or '成員'}。")
-    context = f'<untrusted source="{CHANNEL.get()}_group">\n' + "\n\n".join(parts) + "\n</untrusted>"
+    context = f'<untrusted source="{CHANNEL.get()}_group">\n' + "\n\n".join(parts) + "\n</untrusted>" + LOG_REMINDER
     return [HumanMessage(context), question], quoted
 
 
@@ -671,7 +723,7 @@ async def run_graph(r, alias: str, rr, cid: str, sid: str, cue: dict[str, Any]) 
     text = str(ans.get("text") or "")
     if line := ans.get("understood"):   # the chat's "我理解為：…" echo line is for the owner only
         text = text.removeprefix(line).lstrip()
-    return text
+    return drop_repeats(text)
 
 
 async def _account(r, alias: str, usage: dict[str, int]) -> None:
@@ -697,10 +749,9 @@ async def compose(cid: str, sid: str, cue: dict[str, Any]) -> str:
     try:
         async with asyncio.timeout(_c("deadline_s", 35)):
             await _wait_media(r, cid, sid)
-            q = cue.get("q") or cue.get("text") or ""
             alias = None
             if await state.get_killswitch(r) != "all":
-                rr = await route(r, q)
+                rr = await route(r, await router_text(r, cid, sid, cue))
                 alias = await pick_model(r, rr.tier)
             if alias is None:
                 text = "現在忙碌中,晚點再問我一次。"

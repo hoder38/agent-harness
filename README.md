@@ -21,7 +21,7 @@ agent-scheduler: cron alert watcher (containers, queue age, budget) → LINE pus
    - `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_OWNER_USER_ID`.
      The 1:1 LINE chat with the agent is off (`line_owner_chat` in policy.yaml); notices go to Telegram.
      To use the bot in LINE groups, turn on "Allow bot to join group chats" in the LINE Official Account settings.
-     It answers only when @mentioned, uses web search only and keeps nothing of yours (ARCHITECTURE.md §4b,
+     It answers only messages starting with `!` or `！`, uses web search only and keeps nothing of yours (ARCHITECTURE.md §4b,
      `group_bot` in policy.yaml, shared by all group bots; `group_bot.channels.line` for LINE-only settings).
 2. `docker compose up -d --build`
    - `agent-api`, `agent-worker`, `agent-worker-bg`, `agent-scheduler`, `vault-indexer` and `gpu-governor` all run

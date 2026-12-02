@@ -51,7 +51,7 @@ verify:
   require_citations: false    # true: verdict "uncited" fails. Off: a bigger model reruns the same retrieval, so it
                               # fails again (live: local → cloud_fast → cloud_strong all uncited, correct answer)
   simplified_min_chars: 3     # distinct Simplified-only characters that fail a non-shopping answer
-  skip_task_types: [chitchat]
+  skip_task_types: [chitchat, creative, persona]
   trivial_chars: 300          # ...when the answer is shorter than this
   jev_timeout_s: 5
   qwen_timeout_s: 30
@@ -100,7 +100,7 @@ grounding:
   # cite_only: search the web on every non-private turn (the model no longer decides needs_web), except
   # search_skip_task_types and turns the owner's documents already answer (rag.skip_clarify_score). 2026-11-03.
   always_search: true
-  search_skip_task_types: [chitchat]
+  search_skip_task_types: [chitchat, creative, persona]   # creative (2026-12-02): stories were searched as factual
   # ...and turns the router scores below this on needs_web (Jev: lookups 0.64-0.97, common knowledge 0.07-0.24).
   # 2026-11-10 owner: 0.2.
   web_threshold: 0.2
@@ -134,7 +134,10 @@ grounding:
   local_think_tokens: 4096
   # Local calls with thinking off use Qwen's non-thinking sampling instead of the tag's thinking defaults (temp 1,
   # top_p 0.95). 2026-12-01: Heretic 9B rambled about its own persona/settings on adult requests in LINE groups;
-  # 0.7/0.8 was more coherent in a 3×3 replay.
+  # 0.7/0.8 was more coherent in a 3×3 replay. Optional repeat_penalty (Ollama's, 1.0 = off; sent as
+  # frequency_penalty, which LiteLLM maps to it). Not set: 2026-12-02 replay of a LINE answer that wrote the previous
+  # story twice: loops 0/15 at 1.0, 2/5 at 1.1, 0/15 at 1.2, 0/10 at 1.3; copying the previous reply 7/15, 2/5, 4/15,
+  # 4/10; 1.3 leaked prompt text. The loop is handled by line_group.drop_repeats instead.
   local_nothink_sampling: { temperature: 0.7, top_p: 0.8 }
   # Cloud models that reason before answering count reasoning in max_tokens; with a small cap (compose 400,
   # classify_source 120) the reasoning can use it all and leave an empty reply (finish_reason=length; seen
@@ -210,6 +213,12 @@ answer_style:
   concise: true
   max_sentences: 3
   max_tokens: 400
+  # Per router task_type, for the final (cite_only compose) answer; temperature/top_p only on local no-think calls.
+  # 2026-12-02: group stories came out as 3-sentence summaries and copied the previous one (0.7: 7/15 copies).
+  by_task:
+    creative: { max_sentences: 8, max_tokens: 800, temperature: 0.95 }
+    chitchat: { temperature: 0.8 }
+    persona: { max_sentences: 3, temperature: 0.9 }   # questions about Pi醬 herself: short in-character answers
 
 # Rolling compaction (app/history.py, 2026-11-09): older turns are folded into one running summary per thread
 # (local model, background queue, after the reply); the model sees summary + the turns after it verbatim.
@@ -221,7 +230,7 @@ history:
   compact_every: 10        # fold when this many turns beyond keep_turns are not yet summarised
   max_tokens: 12000        # ...or sooner when the verbatim history is estimated above this (~1/3 of the context)
   topic_keep_turns: 2      # task type changed (topic_ignore_types ignored): fold all but this many
-  topic_ignore_types: [chitchat]
+  topic_ignore_types: [chitchat, persona]
   summary_max_chars: 3000
   pin_min_chars: 1500      # an older owner message this long (paste / attachment) stays verbatim; latest one only
   pin_max_chars: 4000
@@ -284,7 +293,7 @@ media:
 line_owner_chat: false
 
 # Group bots (§4b): app/line_group.py (LINE groups/rooms; also the shared core). Not the owner's agent: no memory, notes, knowledge base, history summary, Postgres or web page;
-# web search is the only tool; only replies to a cue (never push); answers only when @mentioned. The question goes
+# web search is the only tool; only replies to a cue (never push); answers only texts starting with ! or ！. The question goes
 # through the same router as the chat (Jev → Qwen/cloud_fast → rules) and is searched by the chat's rule
 # (grounding.always_search / search_skip_task_types / web_threshold). Pictures (OCR + caption) and voice
 # (transcript) are read by the media-worker as they arrive.
@@ -319,6 +328,7 @@ group_bot:
                                # 「那家店要排多久」 kept the question 排隊要多久 but not its answer 大概四十分鐘)
   fallback_recent: 16          # no match (vague 「週末要幹嘛」 scored ≤ 0.001) or reranker down: the newest this many
   bot_reply_chars: 40          # older bot replies (not the newest / quoted) cut to this, links removed
+  router_prev_chars: 300       # the router also gets the quoted message, else the previous bot reply / cue (2026-12-02)
   full_context_words: "聊了?什麼|聊啥|在聊|講了?什麼|總結|摘要|整理|重點|懶人包|summar|recap"   # -> every entry,
                                # unless a message is quoted ("這在講什麼" about the quoted link)
   cloud_model: cloud_fast      # GPU FREE: the router's tier (cloud_strong → this); not FREE: this. Only under cloud_usd_daily
@@ -381,7 +391,7 @@ rag:                         # phase 10 (§10): app/rag/, docs folder DOCS_DIR -
   min_vector_sim: 0.45
   top_k: 5
   skip_clarify_score: 0.5   # a KB hit this sure → no clarifying question (cite_only); weaker hits are hinted
-  skip_task_types: [chitchat]  # grounded graph does not search the KB for these
+  skip_task_types: [chitchat, creative, persona]  # grounded graph does not search the KB for these
   link_seeds: 3              # §10a: the best fused candidates whose vault notes are expanded one link away
   link_candidates: 3         # chunks of linked notes (closest to the query) added to the rerank pool; 0 = off
 
