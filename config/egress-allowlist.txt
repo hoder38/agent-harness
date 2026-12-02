@@ -20,11 +20,6 @@ api.open-meteo.com
 # LINE
 api.line.me
 api-data.line.me
-# Microsoft Teams (Bot Framework: .botframework.com = token keys; app token, connector, inline pictures)
-login.microsoftonline.com
-smba.trafficmanager.net
-.botframework.com
-.asm.skype.com
 # Telegram (§19 notices, send-only)
 api.telegram.org
 # Ollama registry (model pulls)

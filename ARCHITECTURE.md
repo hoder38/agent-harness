@@ -140,18 +140,17 @@ class Job(BaseModel):
 | nodeReact | `POST /api/agent/threads/{id}/runs` (SSE stream), `GET /api/agent/threads/{id}`, `POST /api/agent/runs/{id}/resume`, `POST /api/agent/runs/{id}/cancel`, `PUT /api/agent/runs/{id}/feedback`, `/api/agent/todos` CRUD, `/api/agent/inbox`, `POST /api/agent/uploads`, `GET /api/agent/uploads/{id}/file` | Short-lived JWT issued by nodeReact (see §4a) | Complex chat, todos, approvals, uploads |
 | LINE | `POST /line/webhook` | Verify `X-Line-Signature`; allowlist owner LINE userId | **Off since 2026-11-19** (`line_owner_chat: false`). Reply quickly with reply token; long jobs reply later via push API. Never send PRIVATE content to LINE. **VERIFY** current reply-token expiry and content-download retention. |
 | LINE group/room | same webhook, `source.type` group or room | Signature; the owner must be a member (else the bot leaves) | Separate group bot (§4b), not the owner's agent |
-| Teams group chat/channel | `POST /teams/messages` | Bot Framework JWT (aud = app id, serviceUrl claim); the owner must be a member (else ignored) | Same group bot (§4b, Teams front end) |
 | Cron | arq cron `schedules_cron` reads the `schedules` table every minute (Asia/Taipei) | internal | morning brief, nightly eval, owner prompts (§19) |
 | Events | `POST /events/{source}` | per-source HMAC (`X-Hub-Signature-256`) | GitHub webhook etc. → Inbox item only, never an agent run (§19) |
 | Copilot ingest | `POST /ingest/copilot` on `127.0.0.1:8100` | Bearer token from `~/.config/harness/token` | Bypasses router (§9) |
 
-### 4b. Group bot: LINE (implemented 2026-11-18, `app/line_group.py`) and Teams (2026-12-01)
+### 4b. Group bot: LINE (implemented 2026-11-18, `app/line_group.py`)
 A small assistant for LINE groups and rooms, separate from the owner's agent: it never calls `pipeline.submit`, so
 no pipeline job, decision log, Postgres, history summary, memory or notes, and nothing appears on the web. The
 owner's messages inside a group are group messages. The owner's 1:1 LINE chat is off since 2026-11-19
 (`line_owner_chat: false`: 1:1 events are ignored; notices go to Telegram).
-- **Settings (2026-12-01).** policy `group_bot` holds every setting below and is shared by all group bots (LINE,
-  Teams); `group_bot.channels.<name>` overrides any key for one bot (nested maps such as `search`
+- **Settings (2026-12-01).** policy `group_bot` holds every setting below and is shared by all group bots (LINE
+  only since the Teams front end was removed 2026-12-02); `group_bot.channels.<name>` overrides any key for one bot (nested maps such as `search`
   merged key by key), read with `line_group.cfg(channel)`. `platform_name` fills the platform in the system prompt
   (`system_prompt(channel)`). `cloud_usd_daily` (`lg:spend:<day>`) is one cap for all group bots together.
 - **Access.** `group_bot.allow: owner_member` checks the owner's membership with the group/room member-profile API
@@ -167,7 +166,7 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   appended 「搜尋結果：」/「來源：」 links (`line_group.strip_links`, 2026-12-01: they cost context on every later
   turn); a quoted bot reply keeps them. Oldest entries go first past
   `max_history_tokens` (12k, chars / 1.3, counted without those links), with their picture; only the newest `max_images` pictures stay on disk.
-- **Edits and unsends (owner decision 2026-12-02).** LINE `messageEdited` and `unsend` (and Teams `messageUpdate`/`messageDelete`) leave the stored history as
+- **Edits and unsends (owner decision 2026-12-02).** LINE `messageEdited` and `unsend` leave the stored history as
   it was (the original text, picture or voice stays); an edit that newly adds `@bot` is still answered once.
 - **Preprocessing.** Pictures and voice are downloaded to `/files/line-group/<chat>/<sid>/<msg id>` and read by
   the media-worker function `extract_file(path, kind)` (no attachments row, nothing cached; the path must stay under
@@ -241,42 +240,6 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
 - **Reply.** Reply token only, never push or Telegram. textV2 with `{asker}` @mentioning the asker (when LINE gives
   the userId) and `quoteToken` of the cue. Past `deadline_s` (35 s) a short "too slow" reply; errors give a short
   apology. Logs are content-free (chat id suffix, model, error type).
-
-#### Teams front end (implemented 2026-12-01, `app/teams_group.py`, `channels/teams.py`, `routes/teams.py`)
-The same group bot in Microsoft Teams group chats and channel threads: `teams_group` only parses Teams activities
-and delivers; session, timeline, pictures, router, model choice, spend cap and the grounded answer are the LINE
-code (`line_group.compose`, `session`, `put_entry`, `_preprocess`, …). `line_group.CHANNEL` (a context variable set
-by each front end and inherited by the tasks it spawns) makes `cfg()` read `group_bot.channels.teams` and names the
-channel in the graph and the `<untrusted source="teams_group">` block.
-- **Endpoint.** `POST /teams/messages` (nodeReact nginx `location = /teams/messages`; Azure Bot messaging endpoint
-  `https://www.anomopi.com/teams/messages`). 503 without `TEAMS_APP_ID`/`TEAMS_APP_PASSWORD`. The Bot Connector's
-  bearer JWT is checked: RS256 with a Bot Framework key (OpenID metadata, cached 24 h, refetched on an unknown kid)
-  endorsed for the activity's `channelId`, issuer `https://api.botframework.com`, audience the app id, 5 min leeway,
-  `serviceurl` claim = the activity's `serviceUrl`. 200 at once; the work runs as a background task.
-- **Outbound.** App token by client credentials from `login.microsoftonline.com/<TEAMS_TENANT_ID>` (single-tenant;
-  `botframework.com` when empty), scope `https://api.botframework.com/.default`, cached until 5 min before expiry.
-  It is only sent to `https` hosts `smba.trafficmanager.net`, `*.botframework.com`, `*.asm.skype.com` (serviceUrl,
-  inline pictures). Egress allowlist: those plus `login.botframework.com`, `login.microsoftonline.com`.
-- **Chats.** `groupChat` and `channel` only (a channel thread, `…;messageid=<root>`, is its own session); personal
-  chats are ignored. Chat key `teams:<conversation id>` (Redis `lg:teams:…`, files under `line-group/`).
-  `allow: owner_member` asks the connector `GET /v3/conversations/<id>/members/<TEAMS_OWNER_AAD_ID>` (channel: the
-  team's conversation); other chats are ignored (a bot cannot leave by API). Bot removed (`conversationUpdate`
-  membersRemoved / `installationUpdate` remove) → the session is wiped.
-- **Messages.** Without the RSC permissions `ChatMessage.Read.Chat` / `ChannelMessage.Read.Group` (in
-  `integrations/teams/manifest.json`) Teams sends only @mentions, so the timeline holds just the questions. Text
-  comes from the `text/html` attachment when present (else `text`), tags stripped, `<at>X</at>` → `@X`. A reply's
-  quote (`<blockquote itemtype="http://schema.skype.com/Reply" itemid="<id>">`) is cut from the text and becomes
-  the quoted entry. Inline pictures (`image/*` attachments, ≤ 5, `media.max_mb.teams` 20 MB) are read like LINE's
-  (OCR + caption); the entry id is the message id for a picture-only message, else `<id>:img<n>`. No voice.
-  `messageUpdate` and `messageDelete` leave the stored history as it was, like LINE (an edit adding @bot still
-  answers once).
-- **Cue and reply.** A mention entity whose `mentioned.id` is the bot (`recipient.id`). A typing indicator, then
-  the answer as a reply to the cue (in the channel thread) beginning with `<at>asker</at>` and a mention entity;
-  ≤ 5 messages of 4000 chars; the bot's message ids are stored so quoting them works. No reply token, so
-  `channels.teams` allows `deadline_s` 90 / `graph_active_s` 75.
-- **Install.** Azure Bot (single-tenant) with the Teams channel, messaging endpoint above; `.env` `TEAMS_APP_ID`,
-  `TEAMS_APP_PASSWORD` (client secret), `TEAMS_TENANT_ID`, `TEAMS_OWNER_AAD_ID` (the owner's Entra object id);
-  `integrations/teams/build.sh <app id>` → `pi-chan-teams.zip`, uploaded as a custom app and added to a chat/team.
 
 ### 4a. nodeReact → agent-api authentication
 - nodeReact (Express) adds `GET /api/agent-token`: for a logged-in owner session, returns a JWT
@@ -1754,7 +1717,7 @@ networks:
   edge:   { external: true, name: nodereact_edge }   # VERIFY: network shared with nodeReact nginx
 ```
 
-nginx (nodeReact) additions: `location /api/agent/`, `location /line/webhook` and `location /teams/messages` → `agent-api:8000`, with `proxy_buffering off; proxy_read_timeout 3600s;` for SSE.
+nginx (nodeReact) additions: `location /api/agent/`, `location /line/webhook` → `agent-api:8000`, with `proxy_buffering off; proxy_read_timeout 3600s;` for SSE.
 
 ## 14. Repository layout
 

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from . import db, mcp_server, state
-from .routes import events, inbox, ingest, internal, line, memory, schedules, teams, today, todos, uploads, web
+from .routes import events, inbox, ingest, internal, line, memory, schedules, today, todos, uploads, web
 from .settings import get_settings
 from .telemetry import setup_tracing
 
@@ -40,7 +40,6 @@ mcp_app = mcp.streamable_http_app()
 app = FastAPI(title="agent-harness", lifespan=lifespan)
 app.include_router(web.router)
 app.include_router(line.router)
-app.include_router(teams.router)
 app.include_router(internal.router)
 app.include_router(memory.router)
 app.include_router(ingest.router)

@@ -44,7 +44,7 @@ META_TTL_S = 30 * 86400
 NAME_TTL_S = 86400
 _tasks: set[asyncio.Task] = set()
 # The group bot handling this event (policy group_bot.channels.<name>): set by each front end (LINE here,
-# app/teams_group.py) before it spawns work, so cfg() and the graph see that bot's settings.
+# another front end) before it spawns work, so cfg() and the graph see that bot's settings.
 CHANNEL: contextvars.ContextVar[str] = contextvars.ContextVar("group_channel", default="line")
 
 # Owner trial 2026-12-02: the persona sentences only (the earlier rules on untrusted data, latest question only,

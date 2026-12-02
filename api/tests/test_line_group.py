@@ -524,12 +524,12 @@ async def test_router_tier_when_gpu_free_cloud_until_the_daily_cap(redis, bot, m
 def test_group_bot_settings_shared_with_channel_overrides(monkeypatch):
     pol = {"group_bot": {"deadline_s": 35, "platform_name": "LINE", "search": {"brave_max_month": 500, "x": 1},
                          "channels": {"line": {"allowed_groups": ["C1"]},
-                                      "teams": {"deadline_s": 20, "platform_name": "Teams",
+                                      "other": {"deadline_s": 20, "platform_name": "Other",
                                                 "search": {"brave_max_month": 100}}}}}
     monkeypatch.setattr(lg.config, "policy", lambda: pol)
     assert lg.cfg()["deadline_s"] == 35 and lg.cfg()["allowed_groups"] == ["C1"] and "channels" not in lg.cfg()
-    teams = lg.cfg("teams")
-    assert teams["deadline_s"] == 20 and teams["search"] == {"brave_max_month": 100, "x": 1}
-    assert "allowed_groups" not in teams
-    assert "a LINE group chat" in lg.system_prompt() and "a Teams group chat" in lg.system_prompt("teams")
-    assert "{platform}" not in lg.system_prompt("teams")
+    other = lg.cfg("other")
+    assert other["deadline_s"] == 20 and other["search"] == {"brave_max_month": 100, "x": 1}
+    assert "allowed_groups" not in other
+    assert "a LINE group chat" in lg.system_prompt() and "a Other group chat" in lg.system_prompt("other")
+    assert "{platform}" not in lg.system_prompt("other")
