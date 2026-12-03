@@ -139,6 +139,17 @@ async def test_only_a_bang_prefix_is_a_cue_and_reply_mentions_and_quotes(redis, 
     assert es[-1]["type"] == "bot" and es[-1]["text"] == "答案" and es[-1]["id"] == "B10"
 
 
+async def test_fallback_reply_is_sent_but_not_kept_in_the_timeline(redis, bot):
+    bot.llm.script[:] = [AIMessage("")]
+    await bot.send(ev(1, "!猛呢"))
+    (_, msgs), = bot.replies
+    assert msgs[0]["text"].endswith(lg.EMPTY_TEXT)
+    _, es = await _timeline(redis)
+    assert [e["type"] for e in es] == ["text"]
+    system, *_ = bot.llm.prompt("compose")
+    assert "always answer it" in system.content and "answer only messages" not in system.content
+
+
 async def test_owner_one_to_one_chat_is_off_and_owner_in_a_group_is_a_member(redis, bot, monkeypatch):
     submitted = []
 

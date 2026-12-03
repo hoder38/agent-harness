@@ -51,9 +51,13 @@ CHANNEL: contextvars.ContextVar[str] = contextvars.ContextVar("group_channel", d
 # Owner trial 2026-12-02: the persona sentences plus three short rules (the earlier rules on untrusted data,
 # attribution, Traditional Chinese, brevity and Taiwan defaults stay removed). Without the rules the 9B retold an
 # earlier picture from the chat log instead of writing a requested story, then copied its own wrong replies.
+# 2026-12-03: the old "answer only messages that start with !" made cloud_fast (gpt-6-luna) return an empty answer
+# (22 of 41 group answers on 2026-12-02 evening): the question reaches the model without its ! cue. Replay of one
+# such prompt: 0/8 answered with the old line, 5/5 with the cue restored. The code already picks the cues.
 SYSTEM = (
-    "You are 小安, the assistant of a {platform} group chat, and answer only messages that start with ! or ！ "
-    "(or voice messages that start with 小安). Persona: 小安 is a "
+    "You are 小安, the assistant of a {platform} group chat. Members call you by starting a message with ! or ！ "
+    "(or a voice message with 小安); that cue is removed, and the request at the end is always addressed to you, "
+    "so always answer it. Persona: 小安 is a "
     "female assistant based in Taiwan; call yourself 小安 when you refer to yourself. "
     "Questions about 小安 herself (likes, feelings, age, love life, what she did or where she goes) are playful "
     "role-play: answer as a real young woman living in Taiwan with her own invented life and details; in those "
@@ -70,6 +74,14 @@ LOG_REMINDER = (
     "new piece with invented characters and setting, using nothing from the log: no topics, pictures, members' "
     "names or your earlier replies.)"
 )
+
+
+# Fixed replies when there is no real answer; never stored in the timeline.
+BUSY_TEXT = "現在忙碌中,晚點再問我一次。"
+LATE_TEXT = "想太久了,請再問一次。"
+ERROR_TEXT = "出了點問題,請再問一次。"
+EMPTY_TEXT = "我不知道怎麼回答這個問題。"
+CANNED_REPLIES = frozenset({BUSY_TEXT, LATE_TEXT, ERROR_TEXT, EMPTY_TEXT})
 
 
 def cfg(channel: str | None = None) -> dict[str, Any]:
@@ -779,7 +791,7 @@ async def compose(cid: str, sid: str, cue: dict[str, Any]) -> str:
                 rr = await route(r, await router_text(r, cid, sid, cue))
                 alias = await pick_model(r, rr.tier)
             if alias is None:
-                text = "現在忙碌中,晚點再問我一次。"
+                text = BUSY_TEXT
             else:
                 sem = (state.GpuSemaphore(r, int(config.policy().get("gpu_concurrency", 2)), wait_s=10)
                        if alias == "local" else None)
@@ -790,14 +802,14 @@ async def compose(cid: str, sid: str, cue: dict[str, Any]) -> str:
                     text = await run_graph(r, alias, rr, cid, sid, cue)
                 log.info("%s group %s answered by %s (router %s, %s)", ch, cid[-6:], alias, rr.source, rr.task_type)
     except (TimeoutError, asyncio.TimeoutError):
-        text = "想太久了,請再問一次。"
+        text = LATE_TEXT
         log.info("%s group %s: answer missed the deadline", ch, cid[-6:])
     except CloudBlocked:
-        text = "現在忙碌中,晚點再問我一次。"
+        text = BUSY_TEXT
     except Exception as err:
         log.warning("%s group answer failed: %s", ch, type(err).__name__)
-        text = "出了點問題,請再問一次。"
-    return text or "我不知道怎麼回答這個問題。"
+        text = ERROR_TEXT
+    return text or EMPTY_TEXT
 
 
 async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | None, quote_token: str | None,
@@ -811,6 +823,8 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
         sent = await line.reply_messages(reply_token, msgs)
     except Exception as err:   # expired token etc.: give up, never push
         log.warning("LINE group reply failed: %s", type(err).__name__)
+        return
+    if text in CANNED_REPLIES:   # not an answer: in the log the model copies it into later replies (2026-12-02)
         return
     now = time.time()
     for s, m in zip(sent, msgs):

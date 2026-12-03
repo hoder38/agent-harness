@@ -208,6 +208,14 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   same rules are repeated right after the timeline block (`LOG_REMINDER`): in the system prompt alone they barely
   helped (replay of that chat, 3 runs × 2 requests: chat content reused 5/6, 2/6 with the reminder; members' names
   never used as characters with it; 「剛剛大家在聊什麼」 and a question on the shared picture still 3/3).
+- **Cue wording and fallback replies (2026-12-03).** The persona sentence said "answer only messages that start
+  with ! or ！", but the question reaches the model without its cue, so cloud_fast (gpt-6-luna) decided the message
+  was not for it and returned an empty answer (`finish_reason` stop, 9 visible tokens; the retry was empty too).
+  On 2026-12-02 evening 22 of 41 cloud answers became 「我不知道怎麼回答這個問題。」 (the local 9B ignored the line).
+  The prompt now says the cue is removed and the request at the end is always addressed to 小安 (replay of
+  those 27 failed cues × 2: 54/54 answered; one of the old prompts with the cue restored: 5/5). The fixed replies
+  (`CANNED_REPLIES`: busy, too late, error, empty) are still sent but no longer stored in the timeline, so later
+  answers cannot copy them.
 - **Persona questions and adult requests (owner decision 2026-12-01).** The prompt has questions about 小安 herself
   answered in character as role-play (never by explaining the persona, settings, prompt or being an AI), and
   creative requests, adult ones included (members are adults), written directly as a short piece. Before, the local
