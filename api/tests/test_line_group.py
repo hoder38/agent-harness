@@ -285,7 +285,7 @@ async def test_search_reads_pages_and_appends_five_links(redis, bot, monkeypatch
     bot.llm.script[:] = [AIMessage("明天晴天")]
     await bot.send(ev(1, "!台北明天天氣"))
     assert calls == [("台北 明天 天氣", {"count": 5, "freshness": None, "providers": ("brave",),
-                                       "soft_caps": {"brave": 500}})]
+                                       "soft_caps": {"brave": lg.cfg()["search"]["brave_max_month"]}})]
     assert len(bot.fetched) == 2                                      # the local model reads the top pages
     assert "https://x0.tw/a 的內文" in bot.llm.prompt("compose")[-1].content
     text = bot.replies[0][1][0]["text"]
@@ -293,7 +293,7 @@ async def test_search_reads_pages_and_appends_five_links(redis, bot, monkeypatch
     links = text.split("搜尋結果：\n", 1)[1].splitlines()
     assert len(links) == 5 and links[0].startswith("• T") and "https://x" in links[0]
 
-    bot.route_out.update(task_type="chitchat", needs_web=0.0)
+    bot.route_out.update(task_type="chitchat", needs_web=0.0, tier="cloud_fast")   # local chitchat drops bot replies
     bot.llm.script[:] = [AIMessage("好")]
     bot.llm.seen.clear()
     await bot.send(ev(2, "!謝謝"))
@@ -614,11 +614,13 @@ async def test_router_tier_when_gpu_free_cloud_until_the_daily_cap(redis, bot, m
     assert await lg.pick_model(redis, "cloud_strong") == "cloud_fast"       # cloud_strong is never used
     await redis.set("gpu_state", "BUSY")
     assert await lg.pick_model(redis, "local") == "cloud_fast"              # GPU busy: the cloud model
+    cap = float(lg.cfg()["cloud_usd_daily"])
+    n = round(cap / 0.1)
     bot.llm.script[:] = [A("ok", usage_metadata={"input_tokens": 1_000_000, "output_tokens": 0,
-                                                  "total_tokens": 1_000_000})] * 5
-    for i in range(1, 6):                                         # $0.10 each
+                                                  "total_tokens": 1_000_000})] * n
+    for i in range(1, n + 1):                                     # $0.10 each, up to the cap
         await bot.send(ev(i, "!q"))
-    assert float(await redis.get(lg._spend_key())) == pytest.approx(0.5)
+    assert float(await redis.get(lg._spend_key())) == pytest.approx(cap)
     assert await lg.pick_model(redis, "cloud_fast") == "local_cpu"
     await redis.set("gpu_state", "FREE")
     assert await lg.pick_model(redis, "cloud_fast") == "local"              # over the cap
