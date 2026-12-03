@@ -172,7 +172,7 @@ async def ocr(img: Image.Image) -> str:
 
 async def caption_local(img: Image.Image, prompt: str = CAPTION_PROMPT, max_tokens: int = 500) -> str:
     m = common.cfg()
-    body = {"model": m.get("vision_model", "qwen3.5-heretic:9b"), "stream": False, "think": False, "keep_alive": -1,
+    body = {"model": m.get("vision_model", "qwen3.5:9b"), "stream": False, "think": False, "keep_alive": -1,
             "messages": [{"role": "user", "content": prompt,
                           "images": [jpeg_b64(img, int(common.sub("image").get("max_side", 1280)))]}],
             "options": {"num_predict": max_tokens, "temperature": 0.2}}

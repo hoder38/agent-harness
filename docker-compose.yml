@@ -252,7 +252,7 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      LOCAL_MODEL: ${LOCAL_MODEL:-ollama_chat/qwen3.5-heretic:9b}
+      LOCAL_MODEL: ${LOCAL_MODEL:-ollama_chat/qwen3.5:9b}
       CLOUD_FAST_MODEL: ${CLOUD_FAST_MODEL:?}
       CLOUD_STRONG_MODEL: ${CLOUD_STRONG_MODEL:?}
       REDIS_URL: redis://:${REDIS_PASSWORD:?}@agent-redis:6379/0

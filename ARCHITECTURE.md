@@ -45,7 +45,7 @@ Modalities: **text, voice, image, video, documents**.
 | Long-term memory | LangGraph `PostgresStore` (with pgvector index) |
 | Queue / pubsub / cron / cancel | **Redis 8** + **arq** workers |
 | Router model | **TypeSafe Jev** hosted API (`typesafe-sdk`, model `jev-latest`) |
-| Local LLM | **Qwen3.5 9B Heretic** (refusals removed by Heretic ARA, KL 0.04, no content restrictions; since 2026-12-01), Q4_K_M GGUF + F16 vision mmproj (Ollama tag `qwen3.5-heretic:9b`, imported from `darrellbest/Qwen3.5-9B-Heretic-GGUF` with `RENDERER`/`PARSER qwen3.5` and the official tag's sampling incl. `presence_penalty 1.5`; README step 3. Before: `huihui_ai/qwen3.5-abliterated:9b` 2026-11-30, `qwen3.5:9b`. Same VRAM (6.16 GB `ollama ps`) and speed (~71 tok/s) as before; on 2026-12-01 it got a zh-TW fact right that huihui hallucinated) via **Ollama** (not vLLM — must unload on demand); model context 262 144, served at 32 768 (`OLLAMA_CONTEXT_LENGTH`) |
+| Local LLM | **Qwen3.5 9B** official (Ollama tag `qwen3.5:9b`; back since 2026-12-03: a 20-cue group replay ×3 showed Heretic only refused less, while it analysed insults instead of replying, copied old bot lines, broke character and wrote incoherent adult text; the official tag stayed in character and soft-refused about half the adult cues. Heretic stays installed. Before: **Qwen3.5 9B Heretic** 2026-12-01 (refusals removed by Heretic ARA, KL 0.04), Q4_K_M GGUF + F16 vision mmproj (Ollama tag `qwen3.5-heretic:9b`, imported from `darrellbest/Qwen3.5-9B-Heretic-GGUF` with `RENDERER`/`PARSER qwen3.5` and the official tag's sampling incl. `presence_penalty 1.5`; README step 3. Before: `huihui_ai/qwen3.5-abliterated:9b` 2026-11-30, `qwen3.5:9b`. Same VRAM (6.16 GB `ollama ps`) and speed (~71 tok/s) as before; on 2026-12-01 it got a zh-TW fact right that huihui hallucinated) via **Ollama** (not vLLM — must unload on demand); model context 262 144, served at 32 768 (`OLLAMA_CONTEXT_LENGTH`) |
 | Cloud LLMs | **OpenAI** and **Anthropic** APIs directly (own API keys) |
 | Coding | **GitHub Copilot CLI** (`copilot`), ACP mode (`--acp`) or headless (`-p`) |
 | Embeddings | Qwen3-Embedding-0.6B (or bge-m3), local |
@@ -574,7 +574,7 @@ the harness only calls `http://litellm:4000/v1` with `model=<alias>`. Model name
 ```yaml
 model_list:
   - model_name: local          # GPU; keep_alive 10m
-    litellm_params: { model: os.environ/LOCAL_MODEL, api_base: http://ollama:11434, keep_alive: -1 }  # resident; ollama_chat/qwen3.5-heretic:9b
+    litellm_params: { model: os.environ/LOCAL_MODEL, api_base: http://ollama:11434, keep_alive: -1 }  # resident; ollama_chat/qwen3.5:9b
   - model_name: local_cpu      # same model, CPU only (not a separate q4_K_M tag)
     litellm_params: { model: os.environ/LOCAL_MODEL, api_base: http://ollama:11434, num_gpu: 0 }      # VERIFY num_gpu is forwarded
   - model_name: cloud_fast

@@ -257,7 +257,7 @@ media:
   line_text_wait_s: 15                # LINE sends photo and question separately: a file-only run waits this long for a text
   line_follow_s: 60                   # a text within this time of a LINE file is about it (later: re-attached, cached)
   max_jobs: 2
-  vision_model: qwen3.5-heretic:9b     # Ollama, = LOCAL_MODEL; vision verified (§17; heretic 2026-12-01)
+  vision_model: qwen3.5:9b            # Ollama, = LOCAL_MODEL; vision verified (§17; back to official 2026-12-03)
   default_prompts:                    # when only a file is sent
     image: 請說明這張圖片的內容。
     video: 請摘要這段影片的內容。

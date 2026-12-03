@@ -7,7 +7,7 @@ MVP of `ARCHITECTURE.md` — phases **1** (compose skeleton, ReAct graph, SSE), 
 nodeReact nginx ──► agent-api ──► Redis (arq queues, run event streams, killswitch/budget)
 LINE webhook   ──►     │  gate0 → gate1(stub) → router(Jev→Qwen→rules) → decide() → enqueue
                        ▼
-            agent-worker / agent-worker-bg ──► LiteLLM ──► ollama (qwen3.5-heretic:9b) | cloud_fast | cloud_strong
+            agent-worker / agent-worker-bg ──► LiteLLM ──► ollama (qwen3.5:9b) | cloud_fast | cloud_strong
                        │                         └─ egress-proxy (squid allowlist) ─► internet
                        └─► Postgres (LangGraph checkpoints, decisions, usage, alerts) ; Phoenix traces
 agent-scheduler: cron alert watcher (containers, queue age, budget) → LINE push
@@ -28,7 +28,8 @@ agent-scheduler: cron alert watcher (containers, queue age, budget) → LINE pus
      the `agent-harness-api` image. After an API code change, recreate all six, not just api/worker
      (`docker compose up -d --build agent-api agent-worker agent-worker-bg agent-scheduler vault-indexer gpu-governor`).
      A stale `vault-indexer` once loaded the embedding model on the CPU for days (old `num_gpu: 0` rule, 2026-11-18).
-3. Import the local model ([darrellbest/Qwen3.5-9B-Heretic-GGUF](https://huggingface.co/darrellbest/Qwen3.5-9B-Heretic-GGUF),
+3. Pull the local model: `docker compose exec ollama ollama pull qwen3.5:9b` (official). Optional uncensored
+   alternative (used 2026-12-01 to 12-03): import the Heretic ([darrellbest/Qwen3.5-9B-Heretic-GGUF](https://huggingface.co/darrellbest/Qwen3.5-9B-Heretic-GGUF),
    Q4_K_M + vision mmproj). Download on the host, copy into the container, create the tag. `RENDERER`/`PARSER`
    are required (tool calls, `think`); the sampling parameters match the official tag:
    ```
@@ -38,8 +39,8 @@ agent-scheduler: cron alert watcher (containers, queue age, budget) → LINE pus
    docker cp Qwen3.5-9B-Heretic-Q4_K_M.gguf $C:/root/.ollama/import/ && docker cp Qwen3.5-9B-Heretic-mmproj-F16.gguf $C:/root/.ollama/import/
    docker exec $C sh -c 'cd /root/.ollama/import && printf "FROM ./Qwen3.5-9B-Heretic-Q4_K_M.gguf\nFROM ./Qwen3.5-9B-Heretic-mmproj-F16.gguf\nRENDERER qwen3.5\nPARSER qwen3.5\nPARAMETER temperature 1\nPARAMETER top_k 20\nPARAMETER top_p 0.95\nPARAMETER presence_penalty 1.5\n" > Modelfile && ollama create qwen3.5-heretic:9b -f Modelfile'
    ```
-   The local model is the Heretic (uncensored, ARA abliteration, KL 0.04) Qwen3.5 9B; `qwen3.5:9b` is the official,
-   filtered one.
+   Heretic (ARA abliteration, KL 0.04) refuses less but answered group chat worse than `qwen3.5:9b`
+   (ARCHITECTURE.md §2); switch with `LOCAL_MODEL=ollama_chat/qwen3.5-heretic:9b` and `vision_model`.
 4. Backups need root once:
    ```
    sudo zfs create tank/agent-backup && sudo chown hoder:hoder /tank/agent-backup
@@ -220,7 +221,7 @@ Media-worker tests: `docker compose --profile test build media-test && docker co
 
 **Resolved VERIFY items**
 - The edge network is `anomopi_default`.
-- The Qwen tag is `qwen3.5-heretic:9b` (official: `qwen3.5:9b`). There is no Q6_K tag; override it with `LOCAL_MODEL`.
+- The Qwen tag is `qwen3.5:9b` (official; the optional Heretic import in step 3 is `qwen3.5-heretic:9b`). There is no Q6_K tag; override it with `LOCAL_MODEL`.
 - The `typesafe-sdk` 0.7.5 API is confirmed.
 
 **Live acceptance checks**
