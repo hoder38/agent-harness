@@ -222,6 +222,11 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   places. 2026-12-02 「想吃清淡/油膩的推薦什麼」 (advice, needs_web 0.12/0.14, no search) got made-up Hsinchu shops
   from the 9B; replay 5 × 2: 8/10 named one before, 0/10 with the rule in the system prompt (repeating it next to
   the question was not needed). Shared by the owner's chat (same `cite_compose`).
+- **Always in character (2026-12-03).** After the switch back to the official `qwen3.5:9b`, sexual or dating cues
+  (routed chitchat, so the persona-only rule did not apply) got 「小安是虛擬助手，沒有身體」 refusals. SYSTEM now keeps 小安 a
+  real woman for every answer (never AI, virtual or bodiless; decline in character), and `LOG_REMINDER` repeats it
+  next to the question. Replay 6 cues × 2 logs × 3: 17/36 before, 7/36 system rule only, 4/36 with both (3 copied
+  that refusal still in the log).
 - **Persona questions and adult requests (owner decision 2026-12-01).** The prompt has questions about 小安 herself
   answered in character as role-play (never by explaining the persona, settings, prompt or being an AI), and
   creative requests, adult ones included (members are adults), written directly as a short piece. Before, the local

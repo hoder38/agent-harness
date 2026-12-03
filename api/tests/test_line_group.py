@@ -384,7 +384,7 @@ async def test_question_about_pi_herself_is_a_short_in_character_answer_without_
     compose = [kw for kw in bot.llm.bound if kw.get("extra_body")][-1]
     assert compose["temperature"] == 0.9
     assert "at most 3 short sentences" in [m for t, m in bot.llm.seen if t == "compose"][-1][0].content
-    assert "do not mention being an AI" in bot.llm.prompt("compose")[0].content
+    assert "Never say you are an AI" in bot.llm.prompt("compose")[0].content
     assert "do not name any" in bot.llm.prompt("compose")[0].content          # no search: no made-up shops
 
 
