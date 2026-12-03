@@ -216,6 +216,12 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   those 27 failed cues × 2: 54/54 answered; one of the old prompts with the cue restored: 5/5). The fixed replies
   (`CANNED_REPLIES`: busy, too late, error, empty) are still sent but no longer stored in the timeline, so later
   answers cannot copy them.
+- **No made-up shops without a search (2026-12-03).** When the answer has no sources (no search: a skipped task
+  type or router `needs_web` under `web_threshold`), compose gets `NO_SOURCE_PLACES_RULE` (except creative): when
+  recommending where to eat, buy or go, name no restaurant, shop, stall, brand or address, only kinds of dishes or
+  places. 2026-12-02 「想吃清淡/油膩的推薦什麼」 (advice, needs_web 0.12/0.14, no search) got made-up Hsinchu shops
+  from the 9B; replay 5 × 2: 8/10 named one before, 0/10 with the rule in the system prompt (repeating it next to
+  the question was not needed). Shared by the owner's chat (same `cite_compose`).
 - **Persona questions and adult requests (owner decision 2026-12-01).** The prompt has questions about 小安 herself
   answered in character as role-play (never by explaining the persona, settings, prompt or being an AI), and
   creative requests, adult ones included (members are adults), written directly as a short piece. Before, the local

@@ -359,6 +359,7 @@ async def test_creative_follow_up_is_routed_with_what_it_continues_and_written_l
     compose = [kw for kw in bot.llm.bound if kw.get("extra_body")][-1]
     assert compose["max_tokens"] == 800 and compose["temperature"] == 0.95 and compose["top_p"] == 0.8
     assert "at most 8 short sentences" in [m for t, m in bot.llm.seen if t == "compose"][-1][0].content
+    assert "do not name any" not in [m for t, m in bot.llm.seen if t == "compose"][-1][0].content   # stories may invent shops
     bot.llm.script[:] = [AIMessage("又一隻貓。"), AIMessage("再一隻貓。")]
     await bot.send(ev(4, "!再寫一個", quotedMessageId="2"))       # a quote is what it continues
     assert bot.routed[-1] == "[Previous message] 今天好熱\n[Current message] 再寫一個"
@@ -384,6 +385,7 @@ async def test_question_about_pi_herself_is_a_short_in_character_answer_without_
     assert compose["temperature"] == 0.9
     assert "at most 3 short sentences" in [m for t, m in bot.llm.seen if t == "compose"][-1][0].content
     assert "do not mention being an AI" in bot.llm.prompt("compose")[0].content
+    assert "do not name any" in bot.llm.prompt("compose")[0].content          # no search: no made-up shops
 
 
 async def test_link_question_reads_the_page_keeps_the_timeline_and_searches_only_when_readable(redis, bot,
