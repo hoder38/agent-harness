@@ -1,6 +1,6 @@
 """Web search backends, tried in order: Brave → Tavily → SerpApi (Google) → SearXNG.
 
-Each API provider has a monthly cap in policy `search.providers.<name>.monthly_limit` (Brave 800, Tavily 900,
+Each API provider has a monthly cap in policy `search.providers.<name>.monthly_limit` (Brave 900, Tavily 900,
 SerpApi 250). Calls are counted in Redis `<name>:calls:YYYY-MM` (Asia/Taipei month, so every cap restarts on the
 1st). A provider is skipped when it has no key, its cap is used up, or it is cooling down after a quota/rate-limit
 answer; on any error the next provider is tried. SearXNG (local metasearch, engines reached through the strict
@@ -29,7 +29,7 @@ QUOTA_TTL_S = 40 * 86400
 TAVILY_URL = "https://api.tavily.com/search"
 SERPAPI_URL = "https://serpapi.com/search.json"
 PROVIDERS = ("brave", "tavily", "serpapi")
-_DEFAULT_LIMITS = {"brave": 800, "tavily": 900, "serpapi": 250}
+_DEFAULT_LIMITS = {"brave": 900, "tavily": 900, "serpapi": 250}
 _DEFAULT_TIMEOUTS = {"brave": 6.0, "tavily": 8.0, "serpapi": 10.0}
 _FRESH_WORD = {"pd": "day", "pw": "week", "pm": "month", "py": "year"}
 _FRESH_TBS = {"pd": "qdr:d", "pw": "qdr:w", "pm": "qdr:m", "py": "qdr:y"}

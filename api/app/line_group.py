@@ -517,7 +517,7 @@ async def pick_model(r, tier: str = "local") -> str | None:
     pol = config.policy()
     alias = str(cfg().get("cloud_model", "cloud_fast"))
     provider = (pol.get("providers") or {}).get(alias, "openai")
-    if float(await r.get(_spend_key()) or 0) >= _c("cloud_usd_daily", 0.5) \
+    if float(await r.get(_spend_key()) or 0) >= _c("cloud_usd_daily", 0.1) \
             or (await state.get_budget(r, pol)).exceeded(provider):
         return fallback
     if free and tier == "local":
@@ -567,7 +567,7 @@ async def group_search(query: str, *, count: int = 5, freshness: str | None = No
         return {**out, "error": "empty query"}
     if err := query_blocked(q):
         return {**out, "error": err}
-    caps = {"brave": int((cfg().get("search") or {}).get("brave_max_month", 500))}
+    caps = {"brave": int((cfg().get("search") or {}).get("brave_max_month", 700))}
     res = await run_search(q, region_params(q), count=count, freshness=freshness, providers=("brave",),
                            soft_caps=caps)
     return {**out, "hits": res["hits"], "error": res["error"], "provider": res.get("provider"),

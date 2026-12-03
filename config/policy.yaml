@@ -81,7 +81,7 @@ tool_limits:
 # IP-blocked, so it is the last resort.
 search:
   providers:
-    brave:   { monthly_limit: 800, timeout_s: 6 }    # free plan 1000/month
+    brave:   { monthly_limit: 900, timeout_s: 6 }    # free plan 1000/month
     tavily:  { monthly_limit: 900, timeout_s: 8 }    # free plan 1000/month
     serpapi: { monthly_limit: 250, timeout_s: 10 }   # free plan 250/month, only successful searches count
   searxng_timeout_s: 8      # client timeout; the engines themselves are cut at 3 s in config/searxng/settings.yml
@@ -335,9 +335,9 @@ group_bot:
   full_context_words: "聊了?什麼|聊啥|在聊|講了?什麼|總結|摘要|整理|重點|懶人包|summar|recap"   # -> every entry,
                                # unless a message is quoted ("這在講什麼" about the quoted link)
   cloud_model: cloud_fast      # GPU FREE: the router's tier (cloud_strong → this); not FREE: this. Only under cloud_usd_daily
-  cloud_usd_daily: 0.5         # all groups of all group bots together, per day (UTC, like budgets_usd_daily); then local_cpu
+  cloud_usd_daily: 0.1         # all groups of all group bots together, per day (UTC, like budgets_usd_daily); then local_cpu
   search:
-    brave_max_month: 500       # this month's Brave count (all callers) at or above this → SearXNG only
+    brave_max_month: 700       # this month's Brave count (all callers) at or above this → SearXNG only
   channels:
     line:                      # LINE groups/rooms: the shared settings as they are
       platform_name: LINE
