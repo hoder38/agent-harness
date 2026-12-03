@@ -40,7 +40,7 @@ from .settings import get_settings
 
 log = logging.getLogger(__name__)
 TZ = ZoneInfo("Asia/Taipei")
-DATA_TTL_S = 25 * 3600       # idle ≥ 24 h always resets, so the timeline never needs to outlive this
+DATA_TTL_S = 25 * 3600       # idle ≥ min_reset_interval_s (12 h, ≤ 24 h) always resets, so the timeline never needs to outlive this
 META_TTL_S = 30 * 86400
 NAME_TTL_S = 86400
 _tasks: set[asyncio.Task] = set()
@@ -145,7 +145,7 @@ async def session(r, cid: str, now: float) -> str:
     sid = meta.get("sid")
     idle = now - float(meta.get("last_msg_ts") or 0)
     since_reset = now - float(meta.get("last_reset_ts") or 0)
-    if not sid or (idle >= _c("idle_reset_s", 3600) and since_reset >= _c("min_reset_interval_s", 86400)):
+    if not sid or (idle >= _c("idle_reset_s", 3600) and since_reset >= _c("min_reset_interval_s", 43200)):
         await _wipe(r, cid)
         sid = uuid.uuid4().hex[:12]
         await r.hset(_meta_key(cid), mapping={"sid": sid, "last_reset_ts": now})

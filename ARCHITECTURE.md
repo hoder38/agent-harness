@@ -158,7 +158,7 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   `allowed_groups` always pass. "Allow bot to join group chats" must be on in the LINE console.
 - **Session.** Redis `lg:{chat}:meta` (sid, last_msg_ts, last_reset_ts) and `lg:{chat}:{sid}:order|e` (message ids
   in order, entries by id; 25 h TTL). A message starts a new session when idle ≥ `idle_reset_s` (1 h) **and** the
-  last reset is ≥ `min_reset_interval_s` (24 h) old, so steady talk never resets. A reset or a `leave` event
+  last reset is ≥ `min_reset_interval_s` (12 h since 2026-12-03, was 24 h) old, so steady talk never resets. A reset or a `leave` event
   deletes the timeline and `/files/line-group/<chat>/`. Entries: sender display name, time, text; stickers as
   their keywords (or message-sticker text); pictures as OCR + caption (`image_chars`); voice as the transcript
   (`voice_chars`; the audio file is deleted at once); video, files and locations are not kept. Bot replies are
