@@ -222,6 +222,12 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   places. 2026-12-02 「想吃清淡/油膩的推薦什麼」 (advice, needs_web 0.12/0.14, no search) got made-up Hsinchu shops
   from the 9B; replay 5 × 2: 8/10 named one before, 0/10 with the rule in the system prompt (repeating it next to
   the question was not needed). Shared by the owner's chat (same `cite_compose`).
+- **No own replies for local chitchat/persona (2026-12-03).** With the local model, `members_only_task_types`
+  ([chitchat, persona]) leave the bot's own replies out of the timeline (a quoted one stays); other task types and
+  cloud models keep them (follow-ups like 「那家幾點開」 need them). Replay of the last 40 cues × 2 on qwen3.5:9b: ≥10
+  chars copied from an old reply 19/80 with them, 12/80 keeping only the newest, 0/80 without; cloud_fast 0/40
+  either way. Sampling instead (repeat/frequency penalty over the whole prompt) also stopped copying but answers got
+  longer, drifted, avoided names from the question and turned Simplified; temperature 0.5 copied more (27/80).
 - **Always in character (2026-12-03).** After the switch back to the official `qwen3.5:9b`, sexual or dating cues
   (routed chitchat, so the persona-only rule did not apply) got 「小安是虛擬助手，沒有身體」 refusals. SYSTEM now keeps 小安 a
   real woman for every answer (never AI, virtual or bodiless; decline in character), and `LOG_REMINDER` repeats it

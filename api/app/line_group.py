@@ -661,10 +661,12 @@ async def select_entries(es: list[dict[str, Any]], question: str,
 
 
 async def build_messages(r, cid: str, sid: str, cue: dict[str, Any], cloud: bool,
-                         timeline: bool = True) -> tuple[list, dict | None]:
+                         timeline: bool = True, members_only: bool = False) -> tuple[list, dict | None]:
     """[the group's timeline (select_entries) + quoted message as one untrusted block, the question] and the quoted
-    entry; only the question when the session has nothing else. timeline=False: the quoted message only."""
-    es = [e for e in await entries(r, cid, sid) if e["id"] != cue["id"]] if timeline else []
+    entry; only the question when the session has nothing else. timeline=False: the quoted message only.
+    members_only: the bot's own replies are left out of the timeline (a quoted one stays)."""
+    es = [e for e in await entries(r, cid, sid) if e["id"] != cue["id"]
+          and not (members_only and e["type"] == "bot" and e["id"] != cue.get("quoted"))] if timeline else []
     clean = (lambda s: redact(s)[0]) if cloud else (lambda s: s)
     quoted = await get_entry(r, cid, sid, cue["quoted"]) if cue.get("quoted") else None
     raw_q = cue.get("q") or cue.get("text") or ""
@@ -728,8 +730,10 @@ async def run_graph(r, alias: str, rr, cid: str, sid: str, cue: dict[str, Any]) 
     from .graphs.grounded import build_grounded_graph
 
     cloud = alias not in LOCAL_MODELS
-    msgs, quoted = await build_messages(r, cid, sid, cue, cloud,
-                                        timeline=rr.task_type not in set(cfg().get("no_timeline_task_types", ["creative"])))
+    msgs, quoted = await build_messages(
+        r, cid, sid, cue, cloud,
+        timeline=rr.task_type not in set(cfg().get("no_timeline_task_types", ["creative"])),
+        members_only=not cloud and rr.task_type in set(cfg().get("members_only_task_types") or []))
     urls = asked_urls(cue, quoted)
     linked, all_read = await read_asked_links(urls, f"lg:{cid}:{cue['id']}")
     if linked:

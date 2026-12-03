@@ -388,6 +388,25 @@ async def test_question_about_pi_herself_is_a_short_in_character_answer_without_
     assert "do not name any" in bot.llm.prompt("compose")[0].content          # no search: no made-up shops
 
 
+async def test_local_chitchat_sees_no_old_bot_replies_unless_quoted(redis, bot):
+    bot.llm.script[:] = [AIMessage("小安剛從海邊吹晚風回來")]
+    await bot.send(ev(1, "!妳在幹嘛"))
+    await bot.send(ev(2, "今天好熱", uid="Ubob"))
+
+    async def prompt_for(mid, text, **kw):
+        bot.llm.script[:] = [AIMessage("好")]
+        await bot.send(ev(mid, text, **kw))
+        return "\n".join(str(m.content) for m in [m for t, m in bot.llm.seen if t == "compose"][-1][1:])
+
+    p = await prompt_for(3, "!那現在呢")
+    assert "今天好熱" in p and "海邊" not in p
+    p = await prompt_for(4, "!海邊在哪", quotedMessageId="B1")
+    assert "海邊" in p                                         # a quoted reply stays
+    bot.route_out.update(task_type="factual")
+    p = await prompt_for(5, "!剛剛說哪裡")
+    assert "海邊" in p                                         # other task types keep the replies
+
+
 async def test_link_question_reads_the_page_keeps_the_timeline_and_searches_only_when_readable(redis, bot,
                                                                                               monkeypatch):
     from app.tools import search_backend, sources
