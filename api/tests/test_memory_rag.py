@@ -199,7 +199,7 @@ def kbgraph(redis, policy):
 
     pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "cite_pages": 1}}
 
-    def _make(script, web=None, hits=(KB_HIT,), mems=(), always_search=False):
+    def _make(script, web=None, hits=(KB_HIT,), mems=(), always_search=False, citations=None):
         llm = TaskLLM(script=script, calls=[], seen=[])
         web = web or Web()
         kb = KB(list(hits))
@@ -207,7 +207,9 @@ def kbgraph(redis, policy):
         async def recall(query, *, private):
             return [dict(m) for m in mems]
 
-        g = build_grounded_graph(llm, policy={**pol, "grounding": {**pol["grounding"], "always_search": always_search}},
+        cite = {} if citations is None else {"citations": citations}
+        g = build_grounded_graph(llm, policy={**pol, "grounding": {**pol["grounding"], "always_search": always_search,
+                                                                   **cite}},
                                  checkpointer=InMemorySaver(), search=web.search, fetch=web.fetch,
                                  kb=kb, recall=recall, clock=Clock())
         return g, llm, web, kb
@@ -219,8 +221,9 @@ def _system(llm, task):
 
 
 async def test_kb_sources_are_cited_by_path_before_web_sources(kbgraph):
+    """With citations on (the /research tier; chat has them off since 2026-11-09)."""
     web = Web(hits={"pricing": ["https://openai.com/p"]}, pages={"https://openai.com/p": "price"})
-    g, llm, _, kb = kbgraph({"plan_search": PLAN, "compose": "Notes say [1]; web says [2]."}, web)
+    g, llm, _, kb = kbgraph({"plan_search": PLAN, "compose": "Notes say [1]; web says [2]."}, web, citations=True)
     out, _ = await run(g, inp("What happens when gaming starts and what is OpenAI pricing?"))
     text = out["answer"]["text"]
     assert "[1] 📄 Spec › 11. GPU governor — agent-harness/ARCHITECTURE.md#11. GPU governor" in text
@@ -233,10 +236,12 @@ async def test_kb_sources_are_cited_by_path_before_web_sources(kbgraph):
 
 async def test_private_thread_gets_kb_and_memories_but_no_web(kbgraph):
     mem = {"namespace": "profile", "text": "The owner games on Steam", "updated_at": None}
-    g, llm, web, kb = kbgraph({"plan_search": PLAN, "compose": "Per your notes [1]."}, mems=[mem])
+    g, llm, web, kb = kbgraph({"plan_search": PLAN, "compose": "Per your notes."}, mems=[mem])
     out, _ = await run(g, inp("what happens to my GPU jobs?", private=True))
     assert kb.calls == [True] and not web.searches and "plan_search" not in llm.calls
-    assert "📄" in out["answer"]["text"] and out["answer"]["verdict"] == "cited"
+    human = next(m for t, m in llm.seen if t == "compose")[-1].content
+    assert "kb:agent-harness/ARCHITECTURE.md#11. GPU governor" in human  # notes are background, no [n] list
+    assert out["answer"]["text"] == "Per your notes."
     sysmsg = _system(llm, "compose")
     assert "Notes about the owner" in sysmsg and "The owner games on Steam" in sysmsg
 

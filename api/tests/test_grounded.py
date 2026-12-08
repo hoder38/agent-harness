@@ -603,7 +603,7 @@ async def test_always_search_ignores_needs_web_false_but_not_chitchat(make, poli
     out, _ = await run(g, inp("Sleepers\nfeedback: 星光熠熠\nwrite a review"))
     prompt = next(m for t, m in llm.seen if t == "plan_search")[0].content
     assert web.searches and "needs_web" not in prompt and "python.org" in prompt
-    assert out["answer"]["verdict"] == "cited"
+    assert "Sleepers (1996) Brad Pitt" in next(m for t, m in llm.seen if t == "compose")[-1].content
     g, llm, web = make({"plan_search": {"needs_web": False}, "compose": "Hi!"}, pol=pol)
     await run(g, inp("hi", task_type="chitchat"))
     assert not web.searches and "plan_search" not in llm.calls
