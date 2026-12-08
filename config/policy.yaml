@@ -1,6 +1,6 @@
 # Decision-layer policy (hot-reloaded on mtime change). Bump `version` on every change and
 # review with `python -m app.tools.replay --policy config/policy.next.yaml --since 14d` first.
-version: 2026-11-18.3
+version: 2026-12-08.1
 
 thresholds:
   clarify_below: 0.7      # intent confidence < this -> route=clarify on a local model (no tier bump)
@@ -45,9 +45,9 @@ eval:
 # L9 verify (§12, phase 10b): check each finished answer; a failed one is re-run local → cloud_fast → cloud_strong
 # (never for PRIVATE or under the cloud kill switch, never after a write tool ran), then reported in the Inbox.
 verify:
-  enabled: false              # 2026-11-09 off for speed (owner will re-enable)
+  enabled: true               # 2026-11-09 off for speed; 2026-12-08 owner: back on, warning only (max_escalations 0)
   min_score: 0.3              # Jev/Qwen "fully and correctly answers"; calibrated on 77 real turns (bad ones ≤0.2)
-  max_escalations: 2
+  max_escalations: 0          # 0: a failed answer is sent with warning_zh/en + an Inbox item, never rerun (was 2)
   require_citations: false    # true: verdict "uncited" fails. Off: a bigger model reruns the same retrieval, so it
                               # fails again (live: local → cloud_fast → cloud_strong all uncited, correct answer)
   simplified_min_chars: 3     # distinct Simplified-only characters that fail a non-shopping answer
