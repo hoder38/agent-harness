@@ -638,7 +638,7 @@ async def test_cloud_reasoning_gets_extra_room_and_an_empty_capped_reply_is_retr
     llm.max_tokens = []
     out, _ = await run(g, inp("今天天氣好嗎", model="cloud_fast"))
     assert llm.calls.count("compose") == 2 and out["answer"]["text"].endswith("Sunny today.")
-    assert llm.max_tokens[-2:] == [1400, 2800]
+    assert llm.max_tokens[-2:] == [1520, 3040]  # 400 answer + 120 next steps + 1000 reasoning, doubled on retry
 
 
 async def test_cloud_reply_with_no_text_and_finish_reason_stop_is_retried(make, policy):
@@ -692,6 +692,48 @@ async def test_cite_only_bad_citations_recompose_then_strip(cite):
     assert llm.calls.count("compose") == 2
     body = out["answer_body"]
     assert "evil.example" not in body and "[3]" not in body and "[1]" in body
+
+
+async def test_next_steps_are_cut_from_the_answer_and_kept_on_the_message(cite):
+    web = Web(hits={"pricing": ["https://openai.com/api/pricing"]}, pages={"https://openai.com/api/pricing": "x"})
+    reply = "Input costs $2 [1].\n<<NEXT>>\n- 那輸出價格呢？\n- See https://x.example\n- 2. 跟 Claude 比較？\n- 那輸出價格呢？\n- 有免費額度嗎？"
+    g, llm, _ = cite({"plan_search": PLAN, "compose": reply}, web)
+    out, _ = await run(g, inp("OpenAI pricing?"))
+    assert out["answer"]["suggestions"] == ["那輸出價格呢？", "跟 Claude 比較？", "有免費額度嗎？"]
+    assert "NEXT" not in out["answer"]["text"] and "免費" not in out["answer"]["text"]
+    msg = out["messages"][-1]
+    assert msg.additional_kwargs["suggestions"] == out["answer"]["suggestions"] and "NEXT" not in msg.content
+    assert "<<NEXT>>" in next(m for t, m in llm.seen if t == "compose")[0].content
+
+
+async def test_next_steps_survive_the_citation_strip(cite):
+    web = Web(hits={"pricing": ["https://openai.com/api/pricing"]}, pages={"https://openai.com/api/pricing": "x"})
+    g, llm, _ = cite({"plan_search": PLAN, "compose": "See [3] and [1].\n<<NEXT>>\n- 有免費額度嗎？"}, web)
+    out, _ = await run(g, inp("OpenAI pricing?"))
+    assert llm.calls.count("compose") == 2 and out["answer"]["suggestions"] == ["有免費額度嗎？"]
+
+
+@pytest.mark.parametrize("kw", [{"task_type": "chitchat"}, {"model": "local_cpu"},
+                                {"private": True, "channel": "line"}])
+async def test_next_steps_not_asked_for_chat_cpu_or_private_line(cite, kw):
+    g, llm, _ = cite({"plan_search": {"needs_web": False}, "compose": "Hi!\n<<NEXT>>\n- 還有呢？"})
+    out, _ = await run(g, inp("hi", **kw))
+    assert out["answer"]["suggestions"] == [] and out["messages"][-1].content == "Hi!"  # stray block still cut
+    assert "<<NEXT>>" not in next(m for t, m in llm.seen if t == "compose")[0].content
+
+
+def test_split_next_steps_without_marker_or_disabled():
+    from app.graphs.grounded import split_next_steps
+    assert split_next_steps("plain answer", 3) == ("plain answer", [])
+    assert split_next_steps("a\n<< next >>\n1. 價格？\n# x\n<y>", 0) == ("a", [])
+    assert split_next_steps("a\n<<NEXT>>\n1. 價格？\n（2）價格?\n# x\n「歷史？」", 3, question="歷史") == ("a", ["價格？"])
+
+
+def test_next_step_filter_holds_back_the_block_across_chunks():
+    from app.graphs.grounded import NextStepFilter
+    f = NextStepFilter()
+    out = "".join(f.feed(p) for p in ["a < b", " ok", "\n<", "<NE", "XT>>\n- x", "more"])
+    assert out == "a < b ok"
 
 
 async def test_cite_only_renumbers_cited_sources_in_order_of_use(cite):

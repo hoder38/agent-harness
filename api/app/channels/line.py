@@ -22,10 +22,24 @@ def verify_signature(body: bytes, signature: str | None, secret: str) -> bool:
     return hmac.compare_digest(base64.b64encode(mac).decode(), signature)
 
 
-def _messages(text: str) -> list[dict]:
+def quick_reply(options: list[str] | None) -> dict | None:
+    """LINE quickReply: message actions that send the option text back (label ≤20 chars, ≤13 items)."""
+    items = []
+    for o in (options or [])[:13]:
+        o = " ".join(str(o).split())[:300]
+        if o:
+            label = o if len(o) <= 20 else o[:19] + "…"
+            items.append({"type": "action", "action": {"type": "message", "label": label, "text": o}})
+    return {"items": items} if items else None
+
+
+def _messages(text: str, quick: list[str] | None = None) -> list[dict]:
     text = text.strip() or "(empty)"
     chunks = [text[i:i + MAX_TEXT] for i in range(0, len(text), MAX_TEXT)][:5]
-    return [{"type": "text", "text": c} for c in chunks]
+    out = [{"type": "text", "text": c} for c in chunks]
+    if qr := quick_reply(quick):
+        out[-1]["quickReply"] = qr  # LINE shows quick replies only from the last message
+    return out
 
 
 async def _post(path: str, payload: dict) -> dict:
@@ -54,8 +68,8 @@ async def _get(path: str) -> httpx.Response:
                            headers={"Authorization": f"Bearer {s.line_channel_access_token}"})
 
 
-async def reply(reply_token: str, text: str) -> None:
-    await _post("/v2/bot/message/reply", {"replyToken": reply_token, "messages": _messages(text)})
+async def reply(reply_token: str, text: str, quick: list[str] | None = None) -> None:
+    await _post("/v2/bot/message/reply", {"replyToken": reply_token, "messages": _messages(text, quick)})
 
 
 async def reply_messages(reply_token: str, messages: list[dict]) -> list[dict]:
@@ -112,13 +126,14 @@ async def push(to: str, text: str) -> None:
     await _post("/v2/bot/message/push", {"to": to, "messages": _messages(text)})
 
 
-async def deliver(to: str, text: str, reply_token: str | None, reply_ts: float | None, ttl_s: float) -> str:
+async def deliver(to: str, text: str, reply_token: str | None, reply_ts: float | None, ttl_s: float,
+                  quick: list[str] | None = None) -> str:
     """Use the reply token while fresh. A missed window goes to Telegram if configured, else is dropped: LINE push is
     never used for answers (§19, push counts against the monthly quota). Returns 'reply', 'telegram' or 'dropped'."""
     from . import telegram
     if reply_token and reply_ts and time.time() - reply_ts < ttl_s:
         try:
-            await reply(reply_token, text)
+            await reply(reply_token, text, quick)
             return "reply"
         except Exception as e:  # expired / already used
             log.info("LINE reply failed (%s); falling back", e)

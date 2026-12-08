@@ -172,6 +172,66 @@ NO_SOURCE_PLACES_RULE = (
     "where to eat, buy or go, do not name any (no shop, stall or brand names, no addresses); suggest kinds of "
     "dishes, food or places instead.")
 
+# Next steps (§12d chat tier, 2026-12-08): compose ends its reply with NEXT_MARK and 2-3 follow-ups the owner may
+# send next; code cuts them off the answer (the worker never streams them) and shows them as buttons / LINE quick
+# replies. Malformed or missing → no suggestions (never a retry).
+NEXT_MARK = "<<NEXT>>"
+NEXT_RULE = (
+    "After the answer (not counted in its length), write a line with exactly {mark} and then {n} short follow-up "
+    "messages the owner might send next, one per line starting with \"- \". Write each as the owner's own question or "
+    "request to you (e.g. \"它的價格是多少？\", not \"你想知道價格嗎？\"), in the language of the answer, under 40 "
+    "characters, each about something different and useful (a detail, a comparison, a next step, the latest news). "
+    "No numbers, URLs or citations in them.")
+_NEXT_SPLIT = re.compile(r"\n?[ \t]*<<\s*NEXT\s*>>[ \t]*", re.IGNORECASE)
+_NEXT_BULLET = re.compile(r"^\s*(?:(?:[-*•·]|\d{1,2}[.)、．]|[（(]\d{1,2}[)）])\s*)+")
+
+
+def split_next_steps(body: str, max_n: int, *, question: str = "") -> tuple[str, list[str]]:
+    """(answer without the next-steps block, up to `max_n` cleaned suggestions). Never raises."""
+    parts = _NEXT_SPLIT.split(body or "", maxsplit=1)
+    if len(parts) < 2:
+        return body, []
+    answer, tail = parts[0].rstrip(), parts[1]
+    if max_n <= 0:
+        return answer, []
+    seen = {re.sub(r"\W", "", question).lower()}
+    out: list[str] = []
+    for line in tail.splitlines():
+        t = _NEXT_BULLET.sub("", line).strip().strip("\"'「」『』“”").strip()
+        key = re.sub(r"\W", "", t).lower()
+        if (not t or not 2 <= len(t) <= 80 or key in seen or _URL.search(t) or _CITE.search(t)
+                or t.startswith(("<", "#"))):
+            continue
+        seen.add(key)
+        out.append(t)
+        if len(out) >= max_n:
+            break
+    return answer, out
+
+
+class NextStepFilter:
+    """Streaming guard: passes compose tokens through until the next-steps marker starts, then drops the rest. Only a
+    tail that could still become the marker is held back. The final `done` text replaces the streamed one anyway."""
+
+    _START = re.compile(r"\n?[ \t]*<<\s*NEXT", re.IGNORECASE)
+    _PARTIAL = re.compile(r"\n?[ \t]*<(?:<\s*(?:N(?:E(?:X)?)?)?)?$", re.IGNORECASE)
+
+    def __init__(self) -> None:
+        self.stopped = False
+        self.pending = ""
+
+    def feed(self, piece: str) -> str:
+        if self.stopped:
+            return ""
+        text, self.pending = self.pending + piece, ""
+        if m := self._START.search(text):
+            self.stopped = True
+            return text[:m.start()]
+        if m := self._PARTIAL.search(text):
+            self.pending = text[m.start():]
+            return text[:m.start()]
+        return text
+
 LABELS = {
     "en": {"assumptions": "Assumptions:", "unverified": "⚠️ Unverified:", "sources": "Sources:", "links": "Search results:", "fetched": "fetched",
            "mark": "(unverified)", "reason": "reason", "per_page": "per page fetched on {date}",
@@ -375,6 +435,15 @@ def build_grounded_graph(
     answer_tokens = int((policy.get("answer_style") or {}).get("max_tokens", 400)) if concise else 1500
     # answer_style.by_task.<task_type>: max_sentences / max_tokens / temperature / top_p for the final answer
     by_task = {k: dict(v or {}) for k, v in ((policy.get("answer_style") or {}).get("by_task") or {}).items()}
+    ns_cfg = dict(g_cfg.get("next_steps") or {})
+    next_max = int(ns_cfg.get("max", 3)) if ns_cfg.get("enabled") else 0
+    next_tokens = int(ns_cfg.get("tokens", 120))
+    next_skip = set(ns_cfg.get("skip_task_types") or [])
+
+    def wants_next(s: GroundedState) -> bool:
+        """Ask compose for follow-up suggestions on this turn (not feedback, skipped types, CPU or private LINE)."""
+        return bool(next_max and not s.get("feedback") and s.get("task_type") not in next_skip
+                    and s.get("model") != "local_cpu" and not (s.get("private") and s.get("channel") == "line"))
 
     def now_ms() -> int:
         return int(clock() * 1000)
@@ -1474,7 +1543,8 @@ def build_grounded_graph(
                 f"• {short(ln['title'])} — {ln['url']}" for ln in links))
         return "\n\n".join(parts)
 
-    def cite_answer(s: GroundedState, body: str, budget: dict) -> dict[str, Any]:
+    def cite_answer(s: GroundedState, body: str, budget: dict,
+                    suggestions: list[str] | None = None) -> dict[str, Any]:
         by_n = {n: sid for sid, n in cite_nums(s).items()}
         if not cite:
             body = re.sub(r"[ \t]*\[\d{1,2}\]", "", body)
@@ -1489,9 +1559,13 @@ def build_grounded_graph(
         answer = {"text": text, "verdict": "cited" if cited else ("uncited" if by_n else "no_sources"),
                   "citations": [{"n": n, "source_id": sid, "url": s["sources"][sid]["final_url"]}
                                 for n, sid in cited.items()],
-                  "unverified": [], "assumptions": list(s.get("assumptions") or [])}
+                  "unverified": [], "assumptions": list(s.get("assumptions") or []),
+                  "suggestions": list(suggestions or [])}
+        # suggestions also ride on the message so the thread history can show them again (routes/web._serialize)
+        extra = {"suggestions": answer["suggestions"]} if answer["suggestions"] else {}
         return {"answer": answer, "answer_body": body,
-                "messages": [AIMessage(text, id=f"answer-{s['turn_id']}-{budget['clarify_used']}")]}
+                "messages": [AIMessage(text, id=f"answer-{s['turn_id']}-{budget['clarify_used']}",
+                                       additional_kwargs=extra)]}
 
     async def cite_compose(s: GroundedState) -> dict[str, Any]:
         budget = dict(s["budget"])
@@ -1522,10 +1596,15 @@ def build_grounded_graph(
                  else concise)
         tokens = int(style.get("max_tokens", answer_tokens)) if concise else answer_tokens
         sampling = {k: float(style[k]) for k in ("temperature", "top_p") if k in style}
+        nxt = wants_next(s)
+        if nxt:
+            tokens += next_tokens
         sysmsg = (f"{system_base}\n{now_line()}\n{rules} " + lang_rule(s)
                   + (" Plain text only, no markdown." if s.get("channel") == "line" else "")
                   + (" Keep it very short." if s.get("model") == "local_cpu" else "")
                   + (f" {brief}" if brief else "") + extra
+                  + ("\n" + NEXT_RULE.format(mark=NEXT_MARK, n=f"2-{next_max}" if next_max > 2 else next_max)
+                     if nxt else "")
                   + (f"\n\n{mem}" if mem else ""))
         blocks = "\n\n".join(f"<untrusted source=\"{f'[{n}] ' if cite else ''}{s['sources'][sid]['final_url']}\">\n"
                              f"{s['sources'][sid]['excerpt']}\n</untrusted>" for sid, n in nums.items())
@@ -1539,8 +1618,10 @@ def build_grounded_graph(
         except Exhausted:
             body = ""
         body = re.sub(r"<think>.*?</think>", "", body, flags=re.S).strip()
+        # always cut a stray block, even when none was asked for (it must never reach the answer or the history)
+        body, suggestions = split_next_steps(body, next_max, question=s.get("question", ""))
         return {"budget": finish_segment(s, budget), "compose_round": s.get("compose_round", 0) + 1,
-                **cite_answer(s, body, budget)}
+                **cite_answer(s, body, budget, suggestions if nxt else [])}
 
     def cite_check_fails(s: GroundedState, body: str) -> list[str]:
         allowed = {so[k] for so in (s.get("sources") or {}).values() for k in ("url", "final_url")}
@@ -1560,7 +1641,8 @@ def build_grounded_graph(
         valid = set(cite_nums(s).values())
         body = _URL.sub(lambda m: m.group(0) if m.group(0).rstrip(".,;:") in allowed else "", body)
         body = _CITE.sub(lambda m: m.group(0) if int(m.group(1)) in valid else "", body).strip()
-        return {"check_failures": [], **cite_answer(s, body, s["budget"])}
+        return {"check_failures": [], **cite_answer(s, body, s["budget"],
+                                                    (s.get("answer") or {}).get("suggestions"))}
 
     # ------------------------------------------------------------ shopping (§12c)
     # shop_slots: fill {item, budget, use, brand, must-haves} with one LLM call; ask for missing item/budget

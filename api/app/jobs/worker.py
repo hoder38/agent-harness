@@ -15,7 +15,7 @@ from langgraph.types import Command
 from .. import config, db, history, inbox, media, state, verify
 from ..channels import line
 from ..graphs.coding import build_coding_graph
-from ..graphs.grounded import SKIP, build_grounded_graph
+from ..graphs.grounded import SKIP, NextStepFilter, build_grounded_graph
 from ..graphs.main import build_graph, system_prompt
 from ..llm.client import CloudBlocked, make_llm
 from ..models import LOCAL_MODELS, Decision, Job
@@ -63,17 +63,18 @@ async def _requeue(ctx: dict[str, Any], payload: dict[str, Any], queue: str, def
 
 
 async def _deliver_line(job: Job, decision: Decision, delivery: dict[str, Any], text: str, pol: dict,
-                        notice: str | None = None) -> None:
+                        notice: str | None = None, quick: list[str] | None = None) -> None:
     to = delivery.get("line_user_id")
     if not to:
         return
     ex = pol.get("executor", {})
     if decision.private:
         text = notice or ex.get("private_line_notice", "🔒 Private answer: open the web app.")
+        quick = None
     text = text[: int(ex.get("line_max_chars", 4500))]
     try:
         how = await line.deliver(to, text, delivery.get("reply_token"), delivery.get("reply_ts"),
-                                 float(ex.get("line_reply_token_ttl_s", 50)))
+                                 float(ex.get("line_reply_token_ttl_s", 50)), quick=quick)
     except Exception:
         log.exception("LINE delivery failed")
         return
@@ -343,6 +344,7 @@ async def run_agent(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
         last_check = 0.0
         stream_id = None
         echo = ""  # "我理解為：…" line from the grounded compose node, sent before each (re)written answer
+        hold = NextStepFilter()  # the next-steps block after compose's answer is never streamed (§12d)
         async with asyncio.timeout(_line_budget(job, delivery, ex)) as deadline, sem:
             async for mode, data in graph.astream(inp, run_cfg, stream_mode=["messages", "updates", "custom"]):
                 now = time.monotonic()
@@ -375,11 +377,14 @@ async def run_agent(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
                     if cmeta.get("langgraph_node") in answer_nodes and (piece := _text(chunk.content)):
                         if grounded and stream_id is not None and chunk.id != stream_id:
                             await state.emit(r, run_id, "reset", {"reason": "answer rewritten"})
-                        if chunk.id != stream_id and echo:
-                            await state.emit(r, run_id, "token", echo + "\n\n")
+                        if chunk.id != stream_id:
+                            hold = NextStepFilter()
+                            if echo:
+                                await state.emit(r, run_id, "token", echo + "\n\n")
                         stream_id = chunk.id
                         streamed = True
-                        await state.emit(r, run_id, "token", piece)
+                        if piece := hold.feed(piece) if grounded else piece:
+                            await state.emit(r, run_id, "token", piece)
                 elif isinstance(chunk, ToolMessage):
                     await state.emit(r, run_id, "tool", {"name": chunk.name, "content": _text(chunk.content)[:500]})
                     await db.audit("tool_call", chunk.name, {"content": _text(chunk.content)[:2000]}, run_id)
@@ -476,6 +481,8 @@ async def run_agent(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
                    "unverified": len(ans.get("unverified") or []), "budget": b}
         done["grounding"] = summary
         outcome["grounding"] = summary
+        if ans.get("suggestions"):  # next steps (§12d): web buttons / LINE quick replies
+            done["suggestions"] = outcome["suggestions"] = list(ans["suggestions"])
     checked = await _verify(r, run_id, payload, job, decision, route, model, ks, gpu, grounded, coding, required,
                             vals, final, escalate, meta)
     if checked.get("requeue"):
@@ -509,7 +516,8 @@ async def run_agent(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
     elif decision.route == "clarify" and final:
         await state.set_clarify_question(r, job.thread_id, final[:1000])
     if job.channel == "line":
-        await _deliver_line(job, decision, delivery, final, pol, _private_line_notice(vals.get("messages", [])))
+        await _deliver_line(job, decision, delivery, final, pol, _private_line_notice(vals.get("messages", [])),
+                            quick=done.get("suggestions"))
     if not coding and ctx.get("redis") is not None:
         try:
             await memory_jobs.after_turn(ctx["redis"], run_id=run_id, thread_id=job.thread_id,

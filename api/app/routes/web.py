@@ -189,8 +189,11 @@ def _serialize(m: Any) -> dict[str, Any] | None:
             out["_refs"] = refs
         return out
     if isinstance(m, AIMessage):
-        return {"id": m.id, "role": "assistant", "content": m.content,
-                "tool_calls": [t["name"] for t in m.tool_calls] or None}
+        out = {"id": m.id, "role": "assistant", "content": m.content,
+               "tool_calls": [t["name"] for t in m.tool_calls] or None}
+        if sug := (m.additional_kwargs or {}).get("suggestions"):
+            out["suggestions"] = sug  # next steps (§12d)
+        return out
     if isinstance(m, ToolMessage):
         return {"id": m.id, "role": "tool", "name": m.name, "content": str(m.content)[:500]}
     return None

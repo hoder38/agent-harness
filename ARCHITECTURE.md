@@ -1560,6 +1560,22 @@ Goal: the agent can navigate, click, fill forms and use sites where the owner is
 
 Three depths instead of one global `grounding.mode`; the tier is chosen per request.
 
+**Built so far (2026-12-08)**: chat-tier next steps and the shadow research score. The research and deep research
+tiers are not built.
+- Chat next steps (`grounding.next_steps`): when asked, `cite_compose` appends `<<NEXT>>` and 2–3 follow-ups the
+  owner might send next, in the same call (+`tokens` output). `split_next_steps` cuts them off the answer: it keeps
+  at most `max`, drops duplicates, items with URLs or `[n]`, and items that repeat the question. A missing or
+  malformed block gives no suggestions, never a retry. The worker never streams the block (`NextStepFilter`).
+  - Suggestions reach `done.suggestions` and the run outcome, the AIMessage `additional_kwargs` (so the thread
+    history shows them again), web buttons under the latest answer, and LINE `quickReply` items (label ≤ 20 chars).
+  - Not asked for on feedback turns, `skip_task_types` (chitchat, persona, creative), `local_cpu`, or PRIVATE LINE
+    turns. A PRIVATE LINE answer is replaced by the notice, so it gets no quick replies either.
+  - Picking one simply sends its text as the next message. No tier labels yet, since there is no research tier.
+- Shadow `research` score: Jev asks one more Noul ("needs careful fact-checking of several precise facts"). It is
+  logged in `decisions.router.research` and never read by `decide()`. The LLM fallback routers leave it `null`.
+  First live check on 15 messages: chat, creative, maths and how-to 0.11–0.34; one quick lookup 0.34–0.60;
+  multi-fact comparisons 0.92–0.94. Calibrate the chat-vs-research threshold (about 0.8) with replay before using it.
+
 | | **chat** | **research** | **deep research** |
 |---|---|---|---|
 | Based on | today's `cite_only` | today's `verify` mode (§12a) | new background job |
@@ -1829,7 +1845,7 @@ re-prioritise remaining phases from real usage and the decision log.
 - **Gate 1** (§6) — deferred by design; build only if the decision log shows Gate 0 missing private data. Not needed under the revised privacy model (§6, 2026-11-05).
 - **10d Todo categories & personal logs** (§10d) — draft; open questions listed there.
 - **13 Finance dashboard** (§19) — draft; open questions listed there.
-- **Answer tiers** (§12d) — planned: chat / research / deep research per request, Jev picks chat vs research, next-step suggestions lead deeper; chat speed (parallel queries, snippets first, one message per turn).
+- **Answer tiers** (§12d) — planned: chat / research / deep research per request, Jev picks chat vs research, next-step suggestions lead deeper; chat speed (parallel queries, snippets first, one message per turn). Built: chat next steps and the shadow Jev `research` score (2026-12-08).
 - **Tutor agent** (§12e) — planned: `/tutor` route, English (B2, travel + reading) first; conversation/writing/speaking correction, SRS cards, grammar lessons; nodeReact `/Tutor`.
 - **Plan critique** (§12) — planned: stronger-model checklist review of itineraries, shopping picks, SOP/review drafts; one revision max.
 - **Per-type checks beyond L9** (§12) — planned: assistant claimed-action + read-back first, then shopping budget/spec, research number matching, deep-research cross-checks.

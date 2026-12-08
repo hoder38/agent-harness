@@ -59,8 +59,9 @@ export function useAgentThread(threadId) {
       // done.text is the full answer incl. the Sources / Unverified tail, so it replaces the streamed text.
       if (status === 'done') {
         appendToLast(() => data.text);
-        // the finished answer can be rated (👍/👎) under its run id
-        setMessages((m) => [...m.slice(0, -1), { ...m[m.length - 1], run_id: res.run_id }]);
+        // the finished answer can be rated (👍/👎) under its run id; next-step suggestions (§12d) become buttons
+        setMessages((m) => [...m.slice(0, -1), { ...m[m.length - 1], run_id: res.run_id,
+          suggestions: Array.isArray(data.suggestions) ? data.suggestions : undefined }]);
       }
       if (status === 'error') appendToLast((c) => c + `\n\n⚠️ ${data.message}`);
       if (status === 'awaiting_input') {

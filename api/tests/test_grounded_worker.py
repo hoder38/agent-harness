@@ -90,6 +90,40 @@ async def test_compose_tokens_stream_and_done_has_tail_and_grounding(redis, enq,
     assert done["grounding"]["verdict"] == "complete" and done["usage"]["output"] > 0
 
 
+@pytest.mark.parametrize("channel", ["web", "line"])
+async def test_next_steps_are_not_streamed_and_ride_on_done(redis, enq, confs, llm, monkeypatch, verify_mode, channel):
+    pol = {**verify_mode, "grounding": {**verify_mode["grounding"], "mode": "cite_only", "always_search": False}}
+    monkeypatch.setattr(worker.config, "policy", lambda: pol)
+    sent = []
+
+    async def deliver(to, text, token, ts, ttl, quick=None):
+        sent.append((text, quick))
+        return "reply"
+
+    monkeypatch.setattr(worker.line, "deliver", deliver)
+    llm({"plan_search": {"needs_web": False}, "compose": "答案在這裡。\n<<NEXT>>\n- 價格呢？\n- 跟舊款比較？"})
+    kw = {"channel": "line", "thread_id": "line:U"} if channel == "line" else {}
+    res = await pipeline.submit(job("新手機怎麼樣", "a", **kw), enq,
+                                **({"delivery": {"line_user_id": "U", "reply_token": "R", "reply_ts": 0}}
+                                   if channel == "line" else {}))
+    assert (await worker.run_agent(CTX(), enq.calls[-1]["payload"]))["status"] == "done"
+    evs = await events(redis, res.run_id)
+    assert "".join(d for t, d in evs if t == "token") == "答案在這裡。"
+    t, done = evs[-1]
+    assert t == "done" and done["text"] == "答案在這裡。" and done["suggestions"] == ["價格呢？", "跟舊款比較？"]
+    if channel == "line":
+        assert sent == [("答案在這裡。", ["價格呢？", "跟舊款比較？"])]
+
+
+def test_line_quick_reply_items():
+    from app.channels.line import _messages
+    (m,) = _messages("hi", ["短", "這是一個超過二十個字元的很長很長很長的建議問題喔"])
+    items = m["quickReply"]["items"]
+    assert items[0]["action"] == {"type": "message", "label": "短", "text": "短"}
+    assert len(items[1]["action"]["label"]) == 20 and items[1]["action"]["label"].endswith("…")
+    assert "quickReply" not in _messages("hi")[0]
+
+
 async def test_clarify_interrupt_then_answer_resumes_the_same_turn(redis, enq, confs, llm):
     box = llm({"resolve_request": [{"ambiguous": True, "question_to_user": "Which phone?", "options": ["iPhone", "Pixel"]},
                                     {"ambiguous": False}],
@@ -147,7 +181,7 @@ async def test_router_clarify_route_forces_a_question(redis, enq, confs, llm):
 async def test_line_gets_the_question_with_options(redis, enq, confs, llm, monkeypatch):
     sent = []
 
-    async def deliver(to, text, token, ts, ttl):
+    async def deliver(to, text, token, ts, ttl, quick=None):
         sent.append((to, text, token))
 
     monkeypatch.setattr(worker.line, "deliver", deliver)
@@ -165,7 +199,7 @@ async def test_line_turn_past_the_deadline_stops_and_says_too_late(redis, enq, c
     import time
     sent = []
 
-    async def deliver(to, text, token, ts, ttl):
+    async def deliver(to, text, token, ts, ttl, quick=None):
         sent.append((text, token))
         return "reply"
 

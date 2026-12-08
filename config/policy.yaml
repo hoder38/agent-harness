@@ -116,6 +116,14 @@ grounding:
   # cite_only: list this many top-ranked search hits (title — URL) under the answer as 「搜尋結果：」, minus links
   # already in the sources list. 0 = off. Owner 2026-11-10.
   search_links: 5
+  # Next steps (§12d): cite_compose appends up to `max` follow-up questions after a <<NEXT>> marker (same call,
+  # +`tokens` output). Code cuts them out of the answer; web shows buttons, LINE quick replies (not PRIVATE).
+  # Never on feedback turns, local_cpu or skip_task_types. Clicking one just sends it as a new message.
+  next_steps:
+    enabled: true
+    max: 3
+    tokens: 120
+    skip_task_types: [chitchat, persona, creative]
   # Weather questions: plan_search names up to 2 places (+ approximate lat/lon; brief.weather names use their exact
   # coordinates) and the answer comes from the Open-Meteo forecast API instead of web pages; queries only when the
   # request also needs news (typhoon warnings). Falls back to a search when the API fails. 2026-12-01.

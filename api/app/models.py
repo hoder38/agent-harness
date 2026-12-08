@@ -62,6 +62,7 @@ class RouterResult(BaseModel):
     correction: float = 0.0   # the message corrects how the previous one was understood
     needs_web: float = 1.0    # answering needs a web search (rules router: unknown, so search)
     feedback: float = 0.0     # the message only judges earlier answers (right/wrong, praise), no new request
+    research: float | None = None  # shadow (§12d): needs per-claim fact-checking; Jev only, not used by decide()
     source: Literal["jev", "qwen", "cloud_fast", "rules"]
     latency_ms: int = 0
     errors: list[str] = []

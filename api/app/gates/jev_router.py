@@ -66,6 +66,14 @@ NOULS = {
     "feedback": ("The current message only comments on the assistant's earlier answer(s), grading or criticising or "
                  "praising them (right/wrong, 你錯了, 你算錯了, 你沒回答, score, the correct answer, too long), and "
                  "contains no new question or task and no restatement of the user's own request"),
+    # Shadow only (§12d research tier, 2026-12-08): logged in decisions.router for replay, never read by decide().
+    # Jev only: the LLM routers' JSON prompt does not ask it (RouterResult.research stays None). First live check
+    # (15 msgs): chat/creative/maths/how-to 0.11-0.34, one quick lookup 0.34-0.60, multi-fact comparisons 0.92-0.94.
+    "research": ("Answering the current message well needs careful fact-checking: several precise facts (numbers, "
+                 "dates, prices, specifications, versions, rules, laws or official announcements) that must each be "
+                 "confirmed from authoritative sources, or comparing what different sources say, where a wrong detail "
+                 "would matter. Greetings, chat, opinions, advice, creative writing, how-to steps, maths and a quick "
+                 "lookup of one well-known fact need no such checking"),
 }
 
 
@@ -124,6 +132,7 @@ async def jev_route(text: str, timeout_s: float) -> RouterResult:
         correction=float(resp.nouls["correction"].noul),
         needs_web=float(resp.nouls["needs_web"].noul),
         feedback=float(resp.nouls["feedback"].noul),
+        research=float(resp.nouls["research"].noul),
         source="jev",
         latency_ms=int((time.monotonic() - t0) * 1000),
         raw=raw,

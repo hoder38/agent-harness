@@ -97,6 +97,7 @@ SSE event types: `decision`, `token`, `reset`, `tool`, `status`, `attachment`, `
   - The cited sources are renumbered 1..k and listed at the end. The only check is that URLs and `[n]` come from pages that were read; there is no per-claim checking and no "Unverified" list. Typical turn: 1–5 s.
   - `verify` runs the full §12a claim check: draft, extract claims, quote-check each claim, then an "⚠️ Unverified" block. It is slower (17–30 s) and noisy on the 9B model.
 - Ambiguous messages pause the run with a question (an `interrupt` event on the web; numbered options on LINE). Your next message, or `POST /runs/{id}/resume`, continues the same run. Unanswered questions expire after `grounding.pending_ttl_s`.
+- Next steps (`grounding.next_steps`, §12d): `cite_only` answers end with 2–3 suggested follow-ups. They appear as buttons on the web and as quick replies on LINE; picking one sends it as your next message. Skipped for chitchat, persona and creative turns, feedback, `local_cpu` and PRIVATE LINE turns. Jev also logs a shadow `research` score in `decisions.router` that does not affect routing yet.
 - Per-turn caps: 3 searches, 4 page reads, 90 s of active time, $0.05. Hitting a cap ends the answer with a "Verification limit reached" line.
 - On local Qwen, every grounded LLM call runs with thinking off (`think: false`). With thinking on, Qwen spends the whole `max_tokens` on hidden reasoning. `grounding.local_think_tasks` can re-enable it per step, but this measured about 140 s per turn, so it is off.
 
