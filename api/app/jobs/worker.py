@@ -122,6 +122,11 @@ def research_policy(pol: dict[str, Any]) -> dict[str, Any]:
                              if isinstance(rcfg.get(k), dict)})
 
 
+def local_rewriter(model: str, gpu: str, ks: Any) -> Any:
+    """Cloud turn on a free GPU: the request rewrite runs on the local Qwen (~0.7 s vs ~4 s on cloud)."""
+    return make_llm("local", ks) if model not in LOCAL_MODELS and gpu == "FREE" else None
+
+
 def _use_grounded(pol: dict[str, Any]) -> bool:
     return bool((pol.get("grounding") or {}).get("enabled"))
 
@@ -343,8 +348,7 @@ async def run_agent(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
                                        cancelled=is_cancelled, checkpointer=ctx["checkpointer"])
             answer_nodes: set[str] = set()
         elif grounded:
-            # Cloud turn on a free GPU: the request rewrite runs on the local Qwen (~0.7 s vs ~4 s on cloud).
-            rewriter = make_llm("local", ks) if model not in LOCAL_MODELS and gpu == "FREE" else None
+            rewriter = local_rewriter(model, gpu, ks)
             graph = build_grounded_graph(llm, policy=research_policy(pol) if research else pol,
                                          checkpointer=ctx["checkpointer"], max_turns=max_turns,
                                          summary=summary, rewriter=rewriter)

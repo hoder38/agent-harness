@@ -68,15 +68,17 @@ def verify_scores(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def all_features_on(monkeypatch):
-    """The live policy may switch routes/shopping off for a while (routes.disabled, shopping.enabled); tests cover
-    them all."""
+    """The live policy may switch features off for a while (routes.disabled, shopping.enabled, grounding.citations,
+    verify.max_escalations: 0 = warning only); tests cover them all. Tests of the "off" behaviour set it themselves."""
     from app import config
 
     real = config.policy
 
     def pol():
         p = real()
-        return {**p, "routes": {"disabled": []}, "shopping": {**(p.get("shopping") or {}), "enabled": True}}
+        return {**p, "routes": {"disabled": []}, "shopping": {**(p.get("shopping") or {}), "enabled": True},
+                "grounding": {**(p.get("grounding") or {}), "citations": True},
+                "verify": {**(p.get("verify") or {}), "max_escalations": 2}}
 
     monkeypatch.setattr(config, "policy", pol)
 

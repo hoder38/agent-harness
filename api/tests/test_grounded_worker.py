@@ -50,6 +50,8 @@ def llm(monkeypatch):
             return box["llm"]
 
         monkeypatch.setattr(worker, "make_llm", make)
+        # the GPU request rewriter would share the script and show up in box["models"]: off unless a test wants it
+        monkeypatch.setattr(worker, "local_rewriter", lambda *a: None)
         return box
 
     return install
@@ -395,8 +397,10 @@ async def test_resumed_turn_is_rerun_with_the_owners_answer(redis, enq, confs, l
     box = llm({"resolve_request": [{"ambiguous": True, "question_to_user": "Which phone?"}, {"ambiguous": False}],
          "draft": ["Dunno.", "The Pixel costs $499."], "extract_claims": {"claims": []}})
     ctx = {**CTX(), "redis": FakeArq()}
+    confs.append(0.4)  # the router flags it: only the router asks
     await pipeline.submit(job("how much is that one", "a"), enq)
     await worker.run_agent(ctx, enq.calls[-1]["payload"])
+    confs.append(0.95)
     await pipeline.submit(job("Pixel", "b"), enq)
     verify_scores.extend([0.1, 0.9])
     assert (await worker.run_agent(ctx, enq.calls[-1]["payload"]))["status"] == "requeued"
