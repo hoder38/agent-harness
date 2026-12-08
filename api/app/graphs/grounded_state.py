@@ -93,6 +93,7 @@ class GroundedState(MessagesState, total=False):
     intent_answered: bool               # internal: the last wait_answer answered the task-type question
     correction: str | None              # previous + current message when this turn corrects the last reply
     feedback: bool                      # router: the owner judges earlier answers (no rewrite, search or clarify)
+    tier: str                           # §12d answer tier of this turn: chat | research (the worker picks the graph)
     question: str                       # turn text + clarification answers
     clarifications: list[Clarification]
     assumptions: list[str]

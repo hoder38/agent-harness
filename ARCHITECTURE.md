@@ -1564,12 +1564,31 @@ Goal: the agent can navigate, click, fill forms and use sites where the owner is
   - non-shopping turns, private threads.
 - **Later:** product cards in `/Agent` (image, price, button) from `answer.products`; feebee/BigGo price comparison; price-drop watch as a scheduled job; LINE flex carousel.
 
-## 12d. Answer tiers — chat / research / deep research — planned (decided 2026-11-05, not built)
+## 12d. Answer tiers — chat / research / deep research — partly built (decided 2026-11-05)
 
 Three depths instead of one global `grounding.mode`; the tier is chosen per request.
 
-**Built so far (2026-12-08)**: chat-tier next steps and the shadow research score. The research and deep research
-tiers are not built.
+**Built so far (2026-12-08)**: chat-tier next steps, the shadow research score, and a manual research tier
+(`/research`). Deep research and automatic tier choice are not built.
+- Research tier: only by the `/research <question>` prefix on the web (`Decision.tier`). The turn runs the
+  cite_only graph with `research.grounding` / `research.tool_limits` / `research.answer_style` merged over the
+  chat values (`worker.research_policy`) on `research.model` (cloud_fast):
+  - Read first, then write: plan up to `max_queries` (4) searches that reach the official source, always search,
+    read up to `cite_pages` (5) full pages (`snippet_models: []`), and compose under `STRICT_SOURCES_RULE`: every
+    factual sentence from a source with `[n]`, nothing from memory, and say which part could not be confirmed.
+    Not concise; sources list as in chat. The L9 whole-answer check is skipped (§12a-style source rules already
+    apply).
+  - Progress steps (`RESEARCH_STEPS`) go out as `status` events; next steps as in chat.
+  - Falls back to a chat answer with a one-line note (`TIER_NOTES`) when `research.enabled` is off, on LINE
+    (`research.line: false`), on PRIVATE threads, or when no cloud model is allowed. A resumed clarify keeps the tier.
+  - First try (same day) ran the §12a verify graph. Its draft added details no official sentence said ("usually
+    needs special setup"), so 11 of 12 claims on 「Python 3.13 新功能」 stayed unverified although docs.python.org was
+    read. With read-first the same question cites docs.python.org on every sentence; 「勞基法特休」 cites 全國法規資料庫
+    and 勞動部 (9 s, $0.0008, 5 pages).
+  - Verify-mode fixes from that try, kept: a primary page is checked for every pending claim it is primary for; an
+    entity that starts with a known one (「Python 3.13 copy.replace()」) maps to it (`authority._entity_key`);
+    numbers in the page title count for the claim's numbers; a quote elided with `...` passes only if each segment
+    (≥ 10 chars) is verbatim; verify-mode compose also gives next steps.
 - Chat next steps (`grounding.next_steps`): when asked, `cite_compose` appends `<<NEXT>>` and 2–3 follow-ups the
   owner might send next, in the same call (+`tokens` output). `split_next_steps` cuts them off the answer: it keeps
   at most `max`, drops duplicates, items with URLs or `[n]`, and items that repeat the question. A missing or
@@ -1590,8 +1609,8 @@ tiers are not built.
 
 | | **chat** | **research** | **deep research** |
 |---|---|---|---|
-| Based on | today's `cite_only` | today's `verify` mode (§12a) | new background job |
-| Web | search + read; only citations checked | search + read; every claim checked, "Unverified" block | multi-round search, sub-questions, cross-checked sources |
+| Based on | today's `cite_only` | `cite_only` read-first + `strict_sources` (built; §12a verify was tried first) | new background job |
+| Web | search + read; only citations checked | search official sources + read full pages; answer only from them, every fact cited | multi-round search, sub-questions, cross-checked sources |
 | Clarify first | only when very ambiguous | when scope is unclear | confirms scope and budget before starting |
 | Runs | foreground, seconds (today's caps: 3 searches, 4 reads, 90 s, $0.05) | foreground with progress, up to ~2–3 min, own caps (`research.*`) | background, minutes to tens of minutes, own budget (e.g. ≤ $1) |
 | Output | chat answer | chat answer + verification result + next steps | report saved to the vault (`AI/Research/`) + Inbox item; follow-ups in the thread read the report |

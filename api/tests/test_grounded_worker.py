@@ -115,6 +115,52 @@ async def test_next_steps_are_not_streamed_and_ride_on_done(redis, enq, confs, l
         assert sent == [("答案在這裡。", ["價格呢？", "跟舊款比較？"])]
 
 
+async def test_research_prefix_reads_pages_first_and_answers_only_from_them(redis, enq, confs, llm, monkeypatch,
+                                                                             verify_mode):
+    """§12d: chat answers from snippets; "/research" reads the full pages (research.* overrides) on the research
+    model and composes under the strict "only the sources" rule, with a sources list."""
+    pol = {**verify_mode,
+           "grounding": {**verify_mode["grounding"], "mode": "cite_only", "always_search": True, "citations": False,
+                         "snippet_models": ["cloud_fast"]},
+           "research": {"enabled": True, "model": "cloud_fast",
+                        "grounding": {"citations": True, "strict_sources": True, "snippet_models": [],
+                                      "max_queries": 4}}}
+    monkeypatch.setattr(worker.config, "policy", lambda: pol)
+    web = Web(hits={"": ["https://openai.com/pricing"]}, pages={"https://openai.com/pricing": "GPT-9 costs $20 per month."})
+    box = llm({"plan_search": {"entity": "OpenAI", "queries": [{"query": "gpt-9 price"}]},
+               "compose": "GPT-9 costs $20 per month [1]."}, web)
+    res = await pipeline.submit(job("/research price of gpt-9?", "a"), enq)
+    assert res.decision.tier == "research" and res.decision.model == "cloud_fast"
+    assert (await worker.run_agent(CTX(), enq.calls[-1]["payload"]))["status"] == "done"
+    assert web.fetches == ["https://openai.com/pricing"] and box["models"][0] == "cloud_fast"
+    sysmsg = {t: m[0].content for t, m in box["llm"].seen}
+    assert "at most 4 web search queries" in sysmsg["plan_search"] and "ONLY the numbered sources" in sysmsg["compose"]
+    evs = await events(redis, res.run_id)
+    steps = [d.get("step") for t, d in evs if t == "status" and d.get("step")]
+    assert steps[0].startswith("🔍") and steps[-1].startswith("📝")
+    t, done = evs[-1]
+    assert t == "done" and done["tier"] == "research" and "[1]" in done["text"] and "openai.com/pricing" in done["text"]
+
+
+async def test_research_prefix_on_line_answers_as_chat_with_a_note(redis, enq, confs, llm, monkeypatch, verify_mode):
+    pol = {**verify_mode, "grounding": {**verify_mode["grounding"], "mode": "cite_only", "always_search": False},
+           "research": {"enabled": True, "model": "cloud_fast", "line": False}}
+    monkeypatch.setattr(worker.config, "policy", lambda: pol)
+    sent = []
+
+    async def deliver(to, text, token, ts, ttl, quick=None):
+        sent.append(text)
+        return "reply"
+
+    monkeypatch.setattr(worker.line, "deliver", deliver)
+    llm({"plan_search": {"needs_web": False}, "compose": "答案。"})
+    res = await pipeline.submit(job("/research 新手機怎麼樣", "a", channel="line", thread_id="line:U"), enq,
+                                delivery={"line_user_id": "U", "reply_token": "R", "reply_ts": 0})
+    assert (res.decision.tier, res.decision.tier_note) == ("chat", "line")
+    assert (await worker.run_agent(CTX(), enq.calls[-1]["payload"]))["status"] == "done"
+    assert sent == ["（/research 無法使用：研究模式只在網頁版提供；以下是一般回答。）\n\n答案。"]
+
+
 def test_line_quick_reply_items():
     from app.channels.line import _messages
     (m,) = _messages("hi", ["短", "這是一個超過二十個字元的很長很長很長的建議問題喔"])

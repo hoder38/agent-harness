@@ -20,7 +20,7 @@ Enqueue = Callable[[str, dict[str, Any], str, str], Awaitable[None]]  # (fn, pay
 _COMMAND_RE = re.compile(r"^\s*/(stop)\s+(cloud|all)\s*$|^\s*/(resume)\s*$|^\s*/(status)\s*$", re.IGNORECASE)
 # "/word" at the start (not a path like /etc/x); routing overrides are handled by Gate 0.
 _SLASH_RE = re.compile(r"^\s*/([A-Za-z][\w-]*)(?=\s|$)")
-_OVERRIDES = {"local", "cloud", "code"}
+_OVERRIDES = {"local", "cloud", "code", "research"}
 _SKIP_RE = re.compile(r"^\s*/skip\s*$", re.IGNORECASE)
 
 HELP_TEXT = """Commands
@@ -30,6 +30,7 @@ Routing (put at the start of a message):
 /local <message> - answer with the local model only
 /cloud <message> - answer with a cloud model
 /code <message> - treat as a coding task
+/research <message> - careful answer: every fact checked against primary sources (web, cloud, 1-3 min)
 
 Clarifying questions:
 /skip - answer without clarifying (I state my assumption)

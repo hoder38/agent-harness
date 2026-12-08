@@ -26,7 +26,11 @@ def _entity_key(entity: str | None, table: dict[str, Any]) -> str | None:
     for k in table:
         if k.lower() == low:
             return k
-    return None
+    # "Python 3.13 copy.replace()" / "OpenAI GPT-5" are about a product of that entity: the longest key the
+    # subject starts with (followed by a space) wins. Without this every claim got its own unknown subject and
+    # the 4-call authority judge ran out (2026-12-08).
+    pre = [k for k in table if low.startswith(k.lower() + " ")]
+    return max(pre, key=len) if pre else None
 
 
 def region_rank(url: str, rules: dict[str, Any] | None = None) -> int:

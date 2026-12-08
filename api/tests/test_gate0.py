@@ -12,6 +12,8 @@ RULES = {"private_sources": ["mail", "finance"]}
 def test_override_prefix_is_parsed_and_stripped():
     r = gate0(job("/cloud   explain monads"), RULES)
     assert r.override == "cloud" and r.text == "explain monads"
+    r = gate0(job("/research Python 3.13 有哪些新功能？"), RULES)
+    assert r.override == "research" and r.text == "Python 3.13 有哪些新功能？"
 
 
 def test_secrets_and_pii_are_redacted():

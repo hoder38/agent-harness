@@ -77,7 +77,7 @@ SSE event types: `decision`, `token`, `reset`, `tool`, `status`, `attachment`, `
 - `done.grounding` = `{verdict, citations, unverified, budget}`.
 
 **Message prefixes**
-- Routing overrides: `/local`, `/cloud`, `/code` (coding sandbox, see Coding below). Secrets and PII are redacted before any cloud call. A chat is PRIVATE (local models only) only when you mark it with the 🔓 button in the web chat (one-way; start a new chat to use cloud models again).
+- Routing overrides: `/local`, `/cloud`, `/code` (coding sandbox, see Coding below). `/research <question>` (web only) searches, reads up to 5 official pages and answers only from them, every fact cited (ARCHITECTURE.md §12d). Secrets and PII are redacted before any cloud call. A chat is PRIVATE (local models only) only when you mark it with the 🔓 button in the web chat (one-way; start a new chat to use cloud models again).
 - Owner commands: `/stop cloud|all`, `/resume`, `/status`, `/help`. Any other `/word` replies with the command list.
 - `/skip` (web or LINE) skips an open clarifying question; the answer then states its assumptions.
 - `/remember <fact>` saves a long-term memory (private if the thread or the fact is private).

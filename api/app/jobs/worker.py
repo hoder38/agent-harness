@@ -91,6 +91,37 @@ def _line_budget(job: Job, delivery: dict[str, Any], ex: dict[str, Any]) -> floa
     return float(delivery["reply_ts"]) + float(ex.get("line_deadline_s", 35)) - time.time()
 
 
+# §12d research tier: progress shown on the web while the verify-mode graph runs (it takes 1-3 minutes)
+RESEARCH_STEPS = {"research": "🔍 搜尋並閱讀來源 / searching and reading sources",
+                  "compose": "📝 根據來源整理答案 / writing the answer from the sources"}
+TIER_NOTES = {
+    "zh": {"disabled": "研究模式未開啟", "line": "研究模式只在網頁版提供", "private": "私密對話只用本機模型，無法上網查證",
+           "local": "目前無法使用雲端模型"},
+    "en": {"disabled": "research mode is off", "line": "research mode is only on the web",
+           "private": "private threads stay on the local model without the web", "local": "no cloud model right now"},
+}
+
+
+def _tier_note(why: str, text: str) -> str:
+    if _CJK.search(text or ""):
+        return f"（/research 無法使用：{TIER_NOTES['zh'].get(why, why)}；以下是一般回答。）"
+    return f"(/research not available: {TIER_NOTES['en'].get(why, why)}; here is a normal answer.)"
+
+
+def _deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def research_policy(pol: dict[str, Any]) -> dict[str, Any]:
+    """The policy a research turn runs with: `research.grounding` / `tool_limits` / `answer_style` over chat's."""
+    rcfg = pol.get("research") or {}
+    return _deep_merge(pol, {k: rcfg[k] for k in ("grounding", "tool_limits", "answer_style")
+                             if isinstance(rcfg.get(k), dict)})
+
+
 def _use_grounded(pol: dict[str, Any]) -> bool:
     return bool((pol.get("grounding") or {}).get("enabled"))
 
@@ -176,7 +207,7 @@ async def _graph_input(graph, cfg: dict, payload: dict[str, Any], job: Job, deci
     return {"messages": [msg], "run_id": run_id, "thread_id": job.thread_id, "channel": job.channel,
             "private": decision.private, "model": model, "force_clarify": decision.route == "clarify",
             "no_clarify": False, "task_type": decision.task_type, "needs_web": decision.needs_web, "confirm_task": decision.confirm_task,
-            "correction": payload.get("correction"), "feedback": decision.feedback,
+            "correction": payload.get("correction"), "feedback": decision.feedback, "tier": decision.tier,
             "attachments": bool(job.attachments),
             "images": [a.id for a in job.attachments if a.kind == "image"]}
 
@@ -208,7 +239,7 @@ async def _escalation_input(graph, cfg: dict, start: dict[str, Any], payload: di
     return {"messages": [msg], "run_id": run_id, "thread_id": job.thread_id, "channel": job.channel,
             "private": decision.private, "model": model, "force_clarify": False, "no_clarify": True,
             "task_type": decision.task_type, "needs_web": decision.needs_web, "confirm_task": None, "correction": payload.get("correction"),
-            "feedback": decision.feedback,
+            "feedback": decision.feedback, "tier": decision.tier,
             "attachments": bool(job.attachments),
             "images": [a.id for a in job.attachments if a.kind == "image"]}, run_cfg
 
@@ -281,6 +312,22 @@ async def run_agent(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
     escalate: dict[str, Any] = payload.get("escalate") or {}
     too_late = False
     deadline = None
+    research = False
+    tier_note = decision.tier_note
+    if grounded:
+        research = decision.tier == "research"
+        if not research and payload.get("resume"):
+            # the owner answered a research turn's question: it carries on as research
+            peek = await build_grounded_graph(None, policy=pol, checkpointer=ctx["checkpointer"]).aget_state(
+                {"configurable": {"thread_id": job.thread_id}})
+            if (peek.values or {}).get("tier") == "research" and peek.interrupts:
+                research = True
+                if ks == "off":
+                    model = (pol.get("research") or {}).get("model", "cloud_fast")
+        if research and model in LOCAL_MODELS:
+            research, tier_note = False, "local"
+            decision.reasons.append("worker: research → chat (local model)")
+        decision.tier = "research" if research else "chat"
     try:
         llm = make_llm(model, ks)
         max_turns = int(ex.get("max_history_turns", 20))
@@ -298,7 +345,8 @@ async def run_agent(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
         elif grounded:
             # Cloud turn on a free GPU: the request rewrite runs on the local Qwen (~0.7 s vs ~4 s on cloud).
             rewriter = make_llm("local", ks) if model not in LOCAL_MODELS and gpu == "FREE" else None
-            graph = build_grounded_graph(llm, policy=pol, checkpointer=ctx["checkpointer"], max_turns=max_turns,
+            graph = build_grounded_graph(llm, policy=research_policy(pol) if research else pol,
+                                         checkpointer=ctx["checkpointer"], max_turns=max_turns,
                                          summary=summary, rewriter=rewriter)
             answer_nodes = {"compose"}
         else:
@@ -360,6 +408,10 @@ async def run_agent(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
                 if mode == "updates":
                     if isinstance(data, dict) and data.get("__interrupt__"):
                         asked = dict(data["__interrupt__"][0].value or {})
+                    elif research and isinstance(data, dict):
+                        nxt = {"resolve_request": "research", "research": "compose"}
+                        if (step := RESEARCH_STEPS.get(nxt.get(next(iter(data), ""), ""))):
+                            await state.emit(r, run_id, "status", {"status": "running", "step": step})
                     continue
                 if mode == "custom":
                     if isinstance(data, dict) and data.get("echo"):
@@ -473,8 +525,12 @@ async def run_agent(ctx: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
             break
     if not final.strip():
         final = _tool_fallback(vals.get("messages", []))
+    if tier_note and final.strip() and not coding:
+        final = f"{_tier_note(tier_note, payload.get('text') or final)}\n\n{final}"
     done: dict[str, Any] = {"text": final, "model": model, "usage": usage, "cost_usd": cost, "ms": elapsed}
     outcome: dict[str, Any] = {"status": "done", "usage": usage, "ms": elapsed, "model": model}
+    if research:
+        done["tier"] = outcome["tier"] = "research"
     if grounded and vals.get("answer"):
         ans, b = vals["answer"], vals.get("budget") or {}
         summary = {"verdict": ans.get("verdict"), "citations": ans.get("citations"),
@@ -542,6 +598,8 @@ async def _verify(r, run_id: str, payload: dict[str, Any], job: Job, decision: D
     c = verify.cfg()
     messages = vals.get("messages", [])
     body = (vals.get("answer_body") or _strip_echo(final, vals)) if grounded else final
+    if decision.tier == "research":   # every claim was already checked against primary sources (§12d)
+        return {}
     if not verify.should_check(route=route, task_type=decision.task_type, body=body, c=c):
         return {}
     request = (vals.get("question") if grounded else None) or payload.get("text") or ""

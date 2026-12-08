@@ -42,6 +42,23 @@ def test_override_code_forces_coding_route(policy):
     assert out.route == "coding" and out.queue == "coding"
 
 
+def test_override_research_runs_chat_on_the_research_model(policy):
+    pol = {**policy, "research": {"enabled": True, "model": "cloud_fast"}}
+    out = d(pol, g=g0(override="research"), r=rr(intent="assistant", intent_confidence=0.2, ambiguous=0.9))
+    assert (out.tier, out.route, out.model, out.tier_note) == ("research", "chat", "cloud_fast", None)
+
+
+@pytest.mark.parametrize("case,note", [("disabled", "disabled"), ("line", "line"), ("private", "private"),
+                                       ("killswitch", "local"), ("local_only", "local")])
+def test_override_research_falls_back_to_chat_with_a_note(policy, case, note):
+    pol = {**policy, "research": {"enabled": case != "disabled", "model": "cloud_fast"}}
+    j = job(channel="line") if case == "line" else job()
+    g = (Gate0Result(text="hi", redacted_text="hi", override="research", local_only=True) if case == "local_only"
+         else g0(private=case == "private", override="research"))
+    out = d(pol, j=j, g=g, ks="cloud" if case == "killswitch" else "off")
+    assert (out.tier, out.tier_note) == ("chat", note)
+
+
 # 2. PRIVATE
 def test_private_forces_local_even_with_cloud_override(policy):
     out = d(policy, j=job(override="cloud"), g=g0(private=True), r=rr(tier="cloud_strong"))

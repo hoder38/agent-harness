@@ -96,7 +96,7 @@ class Web:
         self.fetches.append(url)
         page = self.pages.get(url, "")
         page = page if isinstance(page, dict) else {"excerpt": page}
-        return {"url": url, "final_url": page.get("final_url", url), "status": 200, "title": f"Title {url}",
+        return {"url": url, "final_url": page.get("final_url", url), "status": 200, "title": page.get("title", f"Title {url}"),
                 "published_at": page.get("published_at", "2026-10-01"), "excerpt": page.get("excerpt", ""),
                 "text_sha256": "x", "truncated": False, "error": page.get("error"), "cached": page.get("cached", False)}
 
@@ -249,6 +249,8 @@ def test_authority_rules():
     assert auth.classify("https://github.com/openai/codex", "OpenAI")[0] == auth.T1
     assert auth.classify("https://github.com/someone/fork", "OpenAI")[0] == auth.T2
     assert auth.classify("https://example.com/", "OpenAI")[0] == auth.UNKNOWN
+    assert auth.classify("https://docs.python.org/3/whatsnew/3.13.html", "Python 3.13 copy.replace()")[0] == auth.T1
+    assert auth.classify("https://openai.com/x", "OpenAIx")[0] == auth.UNKNOWN
 
 
 FACT = claims(("GPT-9 costs $20 per month", "factual", "OpenAI", True))
@@ -313,6 +315,62 @@ async def test_verified_claim_is_cited_with_one_source(make):
     assert out["answer"]["verdict"] == "complete"
     assert "[1] Title https://openai.com/pricing — https://openai.com/pricing (2026-10-01)" in text
     assert "Unverified" not in text
+
+
+async def test_a_primary_page_read_for_one_claim_is_checked_for_the_others(make):
+    """2026-12-08: the official page was searched for c1 only; c2 (also on it) must not stay "no primary source"."""
+    excerpt = "GPT-9 costs $20 per month. GPT-9 has a 1M token context window."
+    web = Web(hits={"gpt-9 price": ["https://openai.com/pricing"]},
+              pages={"https://openai.com/pricing": {"excerpt": excerpt}})
+    script = {"draft": "x", "extract_claims": claims(("GPT-9 costs $20 per month", "factual", "OpenAI", True),
+                                                     ("GPT-9 has a 1M token context window", "factual", "OpenAI", False)),
+              "plan_queries": {"queries": [{"query": "gpt-9 price", "claims": ["c1"]}]},
+              "verify_support": verify(("c1", "supports", "GPT-9 costs $20 per month"),
+                                       ("c2", "supports", "GPT-9 has a 1M token context window")),
+              "compose": "GPT-9 costs $20 per month [1] and has a 1M token context window [1]."}
+    g, _, _ = make(script, web)
+    out, _ = await run(g, inp("tell me about gpt-9"))
+    assert [c["status"] for c in out["claims"]] == ["verified", "verified"]
+
+
+async def test_a_version_in_the_page_title_covers_the_claims_number(make):
+    """The quote need not repeat "3.13" when the page is "What's New In Python 3.13"."""
+    url = "https://docs.python.org/3/whatsnew/3.13.html"
+    web = Web(hits={"": [url]}, pages={url: {"excerpt": "An experimental JIT compiler was added.",
+                                             "title": "What's New In Python 3.13"}})
+    g, _, _ = make({"draft": "x", "extract_claims": claims(("Python 3.13 adds a JIT compiler", "factual",
+                                                            "Python 3.13 JIT", True)),
+                    "plan_queries": {"queries": [{"query": "python 3.13 jit", "claims": ["c1"]}]},
+                    "verify_support": verify(("c1", "supports", "An experimental JIT compiler was added.")),
+                    "compose": "Python 3.13 adds a JIT compiler [1]."}, web)
+    out, _ = await run(g, inp("python 3.13 jit"))
+    assert out["claims"][0]["status"] == "verified"
+
+
+@pytest.mark.parametrize("quote,ok", [("Multiline editing with history ... Colour in prompts by default", True),
+                                       ("Multiline editing with history ... Colour in tracebacks", False),
+                                       ("Multiline ... Colour", False)])
+async def test_an_elided_quote_counts_only_if_every_segment_is_verbatim(make, quote, ok):
+    url = "https://docs.python.org/3/whatsnew/3.13.html"
+    web = Web(hits={"": [url]}, pages={url: "Multiline editing with history preservation. Colour in prompts by default."})
+    g, _, _ = make({"draft": "x", "extract_claims": claims(("Python's REPL has multiline editing and colour",
+                                                            "factual", "Python", True)),
+                    "plan_queries": {"queries": [{"query": "repl", "claims": ["c1"]}]},
+                    "verify_support": verify(("c1", "supports", quote)), "compose": "ok [1]."}, web)
+    out, _ = await run(g, inp("python repl"))
+    assert (out["claims"][0]["status"] == "verified") is ok
+
+
+async def test_verify_mode_answer_carries_next_steps(make):
+    """§12d research tier runs this graph: its compose ends with next steps like chat's, cut off the answer."""
+    script, web = _one_source("GPT-9 costs $20 per month")
+    script["compose"] = "GPT-9 costs $20 per month [1].\n<<NEXT>>\n- Is there a yearly plan?\n- Compare it with Claude"
+    g, llm, _ = make(script, web)
+    out, _ = await run(g, inp("price?"))
+    assert out["answer"]["suggestions"] == ["Is there a yearly plan?", "Compare it with Claude"]
+    assert "NEXT" not in out["answer"]["text"] and "yearly" not in out["answer"]["text"]
+    assert out["messages"][-1].additional_kwargs["suggestions"] == out["answer"]["suggestions"]
+    assert "<<NEXT>>" in next(m for t, m in llm.seen if t == "compose")[0].content
 
 
 async def test_quote_not_in_excerpt_is_not_verified(make):

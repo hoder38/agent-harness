@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 
 Channel = Literal["web", "line", "cron", "event", "copilot_ingest"]
 Mode = Literal["interactive", "background"]
-Override = Literal["local", "cloud", "code"]
+Override = Literal["local", "cloud", "code", "research"]
+AnswerTier = Literal["chat", "research"]
 Intent = Literal["coding", "assistant", "chat"]
 Tier = Literal["local", "cloud_fast", "cloud_strong"]
 ModelAlias = Literal["local", "local_cpu", "cloud_fast", "cloud_strong"]
@@ -96,4 +97,6 @@ class Decision(BaseModel):
     needs_web: float | None = None  # router's needs_web; None (older payloads) = search as before
     confirm_task: list[str] = []    # ≥2 task types to ask the owner to choose between (low router confidence)
     feedback: bool = False          # the owner is judging earlier answers: no new question, no clarify or search
+    tier: AnswerTier = "chat"       # §12d answer tier; research only via /research (never automatic yet)
+    tier_note: str | None = None    # /research asked for but not possible (why), shown with the chat answer
     reasons: list[str]

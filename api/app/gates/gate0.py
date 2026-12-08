@@ -45,7 +45,7 @@ BUILTIN_PATTERNS: list[Pattern] = [
     Pattern("phone", "pii", re.compile(r"(?<![\d-])(\+?886[- ]?9\d{2}|09\d{2})[- ]?\d{3}[- ]?\d{3}(?![\d-])|\+\d{1,3}[- ]?\(?\d{1,4}\)?[- ]?\d{3,4}[- ]?\d{3,4}\b")),
 ]
 
-_OVERRIDE_RE = re.compile(r"^\s*/(local|cloud|code)\b\s*", re.IGNORECASE)
+_OVERRIDE_RE = re.compile(r"^\s*/(local|cloud|code|research)\b\s*", re.IGNORECASE)
 
 
 def _compile_extra(rules: dict[str, Any]) -> list[Pattern]:

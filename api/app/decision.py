@@ -30,6 +30,8 @@ def decide(
     risky = False
     private = gate0.privacy_tag == "PRIVATE"
     locked: set[str] = set()
+    tier = "chat"
+    tier_note: str | None = None
     reasons.append(f"router[{router.source}]: intent={router.intent}({router.intent_confidence:.2f}) tier={router.tier}")
 
     # 1. user override
@@ -46,6 +48,19 @@ def decide(
         route = "coding"
         locked.add("route")
         reasons.append("1: /code override → coding")
+    elif override == "research":
+        # §12d research tier: owner-chosen only. Cloud model (verify mode is too noisy on the 9B), web only.
+        rcfg = policy.get("research") or {}
+        if not rcfg.get("enabled"):
+            tier_note = "disabled"
+        elif job.channel == "line" and not rcfg.get("line"):
+            tier_note = "line"
+        else:
+            tier, route, model = "research", "chat", rcfg.get("model", "cloud_fast")
+            locked |= {"route", "model"}
+            reasons.append(f"1: /research override → research tier on {model}")
+        if tier_note:
+            reasons.append(f"1: /research override → chat ({tier_note})")
 
     # 1a. routes switched off in policy (routes.disabled) → chat, even with /code
     disabled = set((policy.get("routes") or {}).get("disabled") or [])
@@ -189,6 +204,13 @@ def decide(
         risky = True
         reasons.append(f"10: risky={router.risky:.2f} → approval required")
 
+    # 11. research needs the web and a cloud model: otherwise answer as chat and say why
+    if tier == "research":
+        why_not = ("private" if private else "local" if model in LOCAL_MODELS else None)
+        if why_not:
+            tier, tier_note = "chat", why_not
+            reasons.append(f"11: research → chat ({why_not})")
+
     if route == "coding" and queue != "background":
         queue = "coding"
     if route == "defer":
@@ -196,7 +218,7 @@ def decide(
 
     return Decision(route=route, model=model, queue=queue, risky=risky, private=private,
                     task_type=task_type, needs_web=router.needs_web, confirm_task=confirm_task, feedback=feedback,
-                    reasons=reasons)
+                    tier=tier, tier_note=tier_note, reasons=reasons)
 
 
 def _confirm_task(router: RouterResult, th: dict[str, Any], policy: dict[str, Any], reasons: list[str]) -> list[str]:

@@ -1,6 +1,6 @@
 # Decision-layer policy (hot-reloaded on mtime change). Bump `version` on every change and
 # review with `python -m app.tools.replay --policy config/policy.next.yaml --since 14d` first.
-version: 2026-12-08.1
+version: 2026-12-08.5
 
 thresholds:
   clarify_below: 0.7      # intent confidence < this -> route=clarify on a local model (no tier bump)
@@ -157,6 +157,34 @@ grounding:
 # fill slots (item, budget, use, specs, must-haves, brand, store), ask what is unknown one question per round
 # (item, budget first; ≤ max_clarify_rounds; Skip searches now), search real store listings, recommend `picks` of them with name/price/store/link
 # rendered by code. Standing preferences the owner states are kept in Redis `shop:prefs`.
+# §12d research tier (2026-12-08): only via "/research <question>" on the web (never automatic yet). Read first,
+# then write: plan up to max_queries searches (official sources first) -> read up to cite_pages full pages ->
+# answer ONLY from them (strict_sources), every fact with [n], plus a sources list. These keys override
+# grounding.* / tool_limits.* / answer_style.* for research turns only. Falls back to a normal chat answer with a
+# note on PRIVATE threads, LINE (unless line: true), or when no cloud model is allowed (killswitch / budget).
+# 2026-12-08: the §12a verify graph (draft -> check each claim) was tried first: its draft added details no
+# official sentence said, so 11 of 12 claims on "Python 3.13 新功能" stayed unverified even with docs.python.org read.
+research:
+  enabled: true
+  model: cloud_fast            # owner 2026-12-08 (verify mode is too noisy on the 9B)
+  line: false                  # §12d: LINE stays chat tier
+  grounding:
+    mode: cite_only
+    citations: true
+    strict_sources: true
+    snippet_models: []           # always read full pages
+    max_queries: 4
+    cite_pages: 5
+    cite_chars: 6000
+    search_skip_task_types: []   # always search
+    web_threshold: 0
+    per_turn: { max_usd: 0.15, max_active_s: 150 }
+    reserve_for_compose: { usd_fraction: 0.2, seconds: 25 }
+  tool_limits:
+    web_search: 6
+    fetch_page: 8
+  answer_style: { concise: false }
+
 shopping:
   enabled: false             # 2026-11-10 off until clarify rules are tuned (owner will re-enable)
   stores: [pchome, momo, yahoo]     # tools/shop.py adapters; Shopee blocks automated clients
