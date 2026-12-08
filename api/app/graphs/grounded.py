@@ -187,6 +187,19 @@ _NEXT_BULLET = re.compile(r"^\s*(?:(?:[-*•·]|\d{1,2}[.)、．]|[（(]\d{1,2}[
 
 
 _QUESTION_END = ("?", "？")
+_ASKS = re.compile(
+    r"[?？]|嗎|呢|什麼|甚麼|啥|怎|如何|為何|為什麼|哪|多久|多少|幾|誰|是否|有沒有|是不是|能不能|可不可以|"
+    r"請|介紹|說明|解釋|比較|列出|告訴|分析|整理|推薦|建議|翻譯|寫|給我|幫我|查|"
+    r"\b(?:what|how|why|when|where|who|which|whether|is|are|do|does|can|could|should|please|explain|tell|list|"
+    r"compare|describe|show|give|find|recommend|write)\b", re.IGNORECASE)
+
+
+def rewrite_is_answer(original: str, resolved: str) -> bool:
+    """The rewrite of a question reads as a finished statement (ends like a sentence, no question mark, question word
+    or request verb): the model answered it instead of restating it. A bare noun phrase still counts as a request."""
+    r = (resolved or "").strip()
+    return (bool(_ASKS.search(original or "")) and r.endswith(("。", ".", "！", "!"))
+            and not _ASKS.search(r))
 
 
 def _bare_next_block(body: str, max_n: int) -> int | None:
@@ -646,7 +659,8 @@ def build_grounded_graph(
             "Rewrite the latest request as ONE standalone request that someone who has not seen the conversation "
             "would understand: take the subject from earlier turns when the request relies on it (\"it\", \"that "
             "mission\", \"那價格呢\", a follow-up on the same topic), and fold in the owner's answers to earlier "
-            "questions. Keep the owner's language and meaning; add nothing they did not say or clearly imply. If the "
+            "questions. Keep the owner's language and meaning; add nothing they did not say or clearly imply. Never "
+            "answer it: output the request itself, still a question or instruction. If the "
             "request already stands alone, repeat it unchanged."
             + (" The router found the request unclear, so also write ONE short question for the owner about the most "
                "important missing detail, unless the earlier turns already settle it (then leave it empty). Never ask "
@@ -665,8 +679,10 @@ def build_grounded_graph(
         data = parse_json(raw) or {}
         out: dict[str, Any] = {"budget": budget, "pending_ask": None, **kb_state}
         resolved = _field(data.get("resolved_request"))
-        # Attachment text lives in the question: a rewrite would drop it.
-        if resolved and len(resolved) <= 500 and "<untrusted source=" not in s["question"]:
+        # Attachment text lives in the question: a rewrite would drop it. A rewrite that answers instead of restating
+        # (9B, 2026-12-08: "持續了多久？" -> "…持續了八年。") is dropped too.
+        if (resolved and len(resolved) <= 500 and "<untrusted source=" not in s["question"]
+                and not rewrite_is_answer(s["question"], resolved)):
             out["question"] = resolved
         question = _field(data.get("question_to_user"))
         if not force or not question:

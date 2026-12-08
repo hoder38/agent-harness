@@ -730,6 +730,17 @@ def test_split_next_steps_without_marker_or_disabled():
     assert split_next_steps("a\n<<NEXT>>\n1. 價格？\n（2）價格?\n# x\n「歷史？」", 3, question="歷史") == ("a", ["價格？"])
 
 
+def test_rewrite_that_answers_the_question_is_detected():
+    from app.graphs.grounded import rewrite_is_answer
+    assert rewrite_is_answer("這場戰爭持續了多久？", "安史之亂（公元 755 年至 763 年）持續了八年。")
+    assert rewrite_is_answer("介紹安史之亂", "安史之亂是唐朝由盛轉衰的轉捩點。")
+    assert rewrite_is_answer("how long did it last?", "The An Lushan Rebellion lasted eight years.")
+    for orig, new in (("這場戰爭持續了多久？", "安史之亂持續了多久？"), ("那價格呢", "iPhone 17 Pro 的價格"),
+                      ("那價格呢", "iPhone 17 Pro 的價格是多少"), ("介紹它", "介紹安史之亂"),
+                      ("and the price?", "What is the price of the iPhone 17 Pro?"), ("好", "好")):
+        assert not rewrite_is_answer(orig, new), (orig, new)
+
+
 def test_split_next_steps_bare_question_bullets():
     """The 9B drops the marker but still ends with question bullets: taken only when suggestions were asked for."""
     from app.graphs.grounded import split_next_steps
