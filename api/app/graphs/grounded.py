@@ -186,9 +186,31 @@ _NEXT_SPLIT = re.compile(r"\n?[ \t]*<<\s*NEXT\s*>*[ \t]*", re.IGNORECASE)   # "<
 _NEXT_BULLET = re.compile(r"^\s*(?:(?:[-*•·]|\d{1,2}[.)、．]|[（(]\d{1,2}[)）])\s*)+")
 
 
-def split_next_steps(body: str, max_n: int, *, question: str = "") -> tuple[str, list[str]]:
-    """(answer without the next-steps block, up to `max_n` cleaned suggestions). Never raises."""
+_QUESTION_END = ("?", "？")
+
+
+def _bare_next_block(body: str, max_n: int) -> int | None:
+    """Start offset of a marker-less next-steps block: the 9B often drops NEXT_MARK but still ends with 2..max_n
+    short bullets that are all questions, after a blank line. A normal answer list rarely is all questions."""
+    lines = body.rstrip().split("\n")
+    i = len(lines)
+    while i > 0 and _NEXT_BULLET.match(lines[i - 1]) and lines[i - 1].strip():
+        i -= 1
+    items = lines[i:]
+    if not (2 <= len(items) <= max(max_n, 2)) or i == 0 or lines[i - 1].strip():
+        return None
+    if not all(len(t := _NEXT_BULLET.sub("", ln).strip()) <= 60 and t.endswith(_QUESTION_END) for ln in items):
+        return None
+    return len("\n".join(lines[:i]))
+
+
+def split_next_steps(body: str, max_n: int, *, question: str = "",
+                     bare: bool = False) -> tuple[str, list[str]]:
+    """(answer without the next-steps block, up to `max_n` cleaned suggestions). `bare`: also accept a trailing
+    block of question bullets without the marker (only when suggestions were asked for). Never raises."""
     parts = _NEXT_SPLIT.split(body or "", maxsplit=1)
+    if len(parts) < 2 and bare and max_n > 0 and (at := _bare_next_block(body or "", max_n)) is not None:
+        parts = [body[:at], body[at:]]
     if len(parts) < 2:
         return body, []
     answer, tail = parts[0].rstrip(), parts[1]
@@ -1619,7 +1641,7 @@ def build_grounded_graph(
             body = ""
         body = re.sub(r"<think>.*?</think>", "", body, flags=re.S).strip()
         # always cut a stray block, even when none was asked for (it must never reach the answer or the history)
-        body, suggestions = split_next_steps(body, next_max, question=s.get("question", ""))
+        body, suggestions = split_next_steps(body, next_max, question=s.get("question", ""), bare=nxt)
         return {"budget": finish_segment(s, budget), "compose_round": s.get("compose_round", 0) + 1,
                 **cite_answer(s, body, budget, suggestions if nxt else [])}
 

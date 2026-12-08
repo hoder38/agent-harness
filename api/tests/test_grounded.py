@@ -730,6 +730,20 @@ def test_split_next_steps_without_marker_or_disabled():
     assert split_next_steps("a\n<<NEXT>>\n1. 價格？\n（2）價格?\n# x\n「歷史？」", 3, question="歷史") == ("a", ["價格？"])
 
 
+def test_split_next_steps_bare_question_bullets():
+    """The 9B drops the marker but still ends with question bullets: taken only when suggestions were asked for."""
+    from app.graphs.grounded import split_next_steps
+    body = "安史之亂發生於 755 年。\n\n- 這場戰爭持續了多久？\n- 誰是當時的唐朝皇帝？\n- 藩鎮的情況如何?"
+    assert split_next_steps(body, 3) == (body, [])
+    assert split_next_steps(body, 3, bare=True) == (
+        "安史之亂發生於 755 年。", ["這場戰爭持續了多久？", "誰是當時的唐朝皇帝？", "藩鎮的情況如何?"])
+    # an ordinary answer list (not all questions, no blank line before, too many, or the whole answer) stays
+    for keep in ("新功能：\n\n- 無 GIL 模式\n- 新的 REPL？", "新功能：\n- 價格？\n- 續航？",
+                 "a\n\n" + "\n".join(f"- 問題{i}？" for i in range(5)), "- 價格？\n- 續航？",
+                 "a\n\n- 價格？"):
+        assert split_next_steps(keep, 3, bare=True) == (keep, [])
+
+
 def test_next_step_filter_holds_back_the_block_across_chunks():
     from app.graphs.grounded import NextStepFilter
     f = NextStepFilter()
