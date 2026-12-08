@@ -388,7 +388,7 @@ async def test_question_about_pi_herself_is_a_short_in_character_answer_without_
     assert "do not name any" in bot.llm.prompt("compose")[0].content          # no search: no made-up shops
 
 
-async def test_local_chitchat_sees_no_old_bot_replies_unless_quoted(redis, bot):
+async def test_local_chitchat_sees_only_the_newest_own_replies_and_a_quoted_one(redis, bot):
     bot.llm.script[:] = [AIMessage("小安剛從海邊吹晚風回來")]
     await bot.send(ev(1, "!妳在幹嘛"))
     await bot.send(ev(2, "今天好熱", uid="Ubob"))
@@ -399,7 +399,7 @@ async def test_local_chitchat_sees_no_old_bot_replies_unless_quoted(redis, bot):
         return "\n".join(str(m.content) for m in [m for t, m in bot.llm.seen if t == "compose"][-1][1:])
 
     p = await prompt_for(3, "!那現在呢")
-    assert "今天好熱" in p and "海邊" not in p
+    assert "今天好熱" in p and "海邊" in p                      # the newest own replies stay (keep_bot_turns)
     p = await prompt_for(4, "!海邊在哪", quotedMessageId="B1")
     assert "海邊" in p                                         # a quoted reply stays
     bot.route_out.update(task_type="factual")
@@ -670,3 +670,22 @@ def test_drop_repeats_removes_a_looped_answer_but_keeps_short_lines_and_links():
 
 def test_group_policy_has_no_next_steps():
     assert lg.group_policy()["grounding"]["next_steps"] == {"enabled": False}
+
+
+async def test_members_only_keeps_newest_own_replies_and_quoted(monkeypatch):
+    es = _tl(12, bot_every=2)   # bot replies at 0,2,4,6,8,10
+
+    async def fake_entries(r, cid, sid):
+        return es
+
+    async def fake_get(r, cid, sid, mid):
+        return next(e for e in es if e["id"] == mid)
+
+    monkeypatch.setattr(lg, "entries", fake_entries)
+    monkeypatch.setattr(lg, "get_entry", fake_get)
+    cue = {"id": "99", "q": "那家在哪", "text": "那家在哪", "quoted": "2", "name": "A"}
+    msgs, _ = await lg.build_messages(None, "c", "s", cue, False, members_only=True)
+    log = msgs[0].content
+    assert all(f"訊息{i} " in log for i in (6, 8, 10, 1, 3, 11))   # newest 3 replies + members
+    assert "訊息4 " not in log and "訊息0 " not in log             # older replies gone
+    assert log.count("訊息2 ") == 2                                 # the quoted one: in the log and as the quote

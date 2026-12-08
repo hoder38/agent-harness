@@ -375,9 +375,10 @@ group_bot:
   router_prev_chars: 300       # the router also gets the quoted message, else the previous bot reply / cue (2026-12-02)
   no_timeline_task_types: [creative]   # only the quoted message, no timeline (2026-12-02 replay: stories and jokes
                                # copied old bot replies 5/15 with the timeline, 0/15 without)
-  members_only_task_types: [chitchat, persona]   # local model: the timeline without the bot's own replies (a quoted
-                               # one stays). 2026-12-03 replay, 40 cues × 2 on qwen3.5:9b: ≥10 chars copied from an
-                               # old reply 19/80 -> 0/80; cloud_fast copied 0/40 either way, so it keeps them
+  members_only_task_types: [chitchat, persona]   # local model: the timeline without the bot's own replies, except
+                               # the newest keep_bot_turns and a quoted one (owner 2026-12-08: chitchat follow-ups must
+                               # see them). 2026-12-03 replay, 40 cues × 2 on qwen3.5:9b: ≥10 chars copied from an
+                               # old reply 19/80 with all of them -> 0/80 with none; cloud_fast copied 0/40 either way
   full_context_words: "聊了?什麼|聊啥|在聊|講了?什麼|總結|摘要|整理|重點|懶人包|summar|recap"   # -> every entry,
                                # unless a message is quoted ("這在講什麼" about the quoted link)
   cloud_model: cloud_fast      # GPU FREE: the router's tier (cloud_strong → this); not FREE: this. Only under cloud_usd_daily

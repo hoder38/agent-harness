@@ -672,9 +672,13 @@ async def build_messages(r, cid: str, sid: str, cue: dict[str, Any], cloud: bool
                          timeline: bool = True, members_only: bool = False) -> tuple[list, dict | None]:
     """[the group's timeline (select_entries) + quoted message as one untrusted block, the question] and the quoted
     entry; only the question when the session has nothing else. timeline=False: the quoted message only.
-    members_only: the bot's own replies are left out of the timeline (a quoted one stays)."""
-    es = [e for e in await entries(r, cid, sid) if e["id"] != cue["id"]
-          and not (members_only and e["type"] == "bot" and e["id"] != cue.get("quoted"))] if timeline else []
+    members_only: the bot's own replies are left out of the timeline, except the newest `keep_bot_turns` and a quoted one."""
+    es = [e for e in await entries(r, cid, sid) if e["id"] != cue["id"]] if timeline else []
+    if members_only:   # older own replies go; the newest keep_bot_turns and a quoted one stay (follow-ups need them)
+        n_own = max(0, int(_c("keep_bot_turns", 3)))
+        bots = [e["id"] for e in es if e["type"] == "bot"]
+        own = set(bots[-n_own:]) if n_own > 0 else set()
+        es = [e for e in es if e["type"] != "bot" or e["id"] == cue.get("quoted") or e["id"] in own]
     clean = (lambda s: redact(s)[0]) if cloud else (lambda s: s)
     quoted = await get_entry(r, cid, sid, cue["quoted"]) if cue.get("quoted") else None
     raw_q = cue.get("q") or cue.get("text") or ""
