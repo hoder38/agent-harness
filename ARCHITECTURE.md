@@ -251,7 +251,14 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   not the answer 大概四十分鐘; 「我們週末要幹嘛」 scored ≤ 0.001 everywhere; about +150–250 tokens, no extra
   reranker calls). Kept entries stay
   old → new with `(中略 N 則)` for gaps. Never a cloud model. Bot replies other
-  than the newest and the quoted one are cut to `bot_reply_chars` (40) without links, and never reranked. Nothing is
+  than the newest and the quoted one are cut to `bot_reply_chars` without links: 40 until 2026-12-08, then 300
+  (owner: a topic should carry on). The bot's newest `keep_bot_turns` (3) replies always stay, each with the
+  message it answered (±neighbors): a vague follow-up (「你剛剛推薦的第二家在哪裡?」) scored 0.0055 against the
+  reply it follows up, under `min_score`. With `rank_bot_replies` (default on) older bot replies are also reranked
+  like member messages. 2026-12-08 live A/B (30-entry chat, ramen tips then 25 unrelated lines): old settings
+  denied having recommended anything 3/3; new settings named the right shop and address 3/3.
+  The prompt tells 小安 the 助理(你) lines are its own: stay consistent, carry the topic on, never copy them. The
+  copy-prone cases keep their guards (`members_only_task_types`, `no_timeline_task_types`). Nothing is
   stored and no memory is read.
 - **Creative requests (2026-12-02).** The router has a `creative` task type (stories, poems, jokes, role-play,
   continuations; rules: 故事/情節/寫一篇…). It is not searched, not KB-searched, not verified, and its answer uses
@@ -1568,8 +1575,9 @@ tiers are not built.
   malformed block gives no suggestions, never a retry. The worker never streams the block (`NextStepFilter`).
   - Suggestions reach `done.suggestions` and the run outcome, the AIMessage `additional_kwargs` (so the thread
     history shows them again), web buttons under the latest answer, and LINE `quickReply` items (label ≤ 20 chars).
-  - Not asked for on feedback turns, `skip_task_types` (chitchat, persona, creative), `local_cpu`, or PRIVATE LINE
-    turns. A PRIVATE LINE answer is replaced by the notice, so it gets no quick replies either.
+  - Not asked for on feedback turns, `skip_task_types` (chitchat, persona, creative), `local_cpu`, PRIVATE LINE
+    turns, or group bots (`line_group.group_policy` turns it off; until 2026-12-08 evening groups inherited it and the
+    9B's malformed `<<NEXT>` leaked into a group reply, so the split now also accepts a missing `>`). A PRIVATE LINE answer is replaced by the notice, so it gets no quick replies either.
   - Picking one simply sends its text as the next message. No tier labels yet, since there is no research tier.
 - Shadow `research` score: Jev asks one more Noul ("needs careful fact-checking of several precise facts"). It is
   logged in `decisions.router.research` and never read by `decide()`. The LLM fallback routers leave it `null`.

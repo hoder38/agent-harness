@@ -182,7 +182,7 @@ NEXT_RULE = (
     "request to you (e.g. \"它的價格是多少？\", not \"你想知道價格嗎？\"), in the language of the answer, under 40 "
     "characters, each about something different and useful (a detail, a comparison, a next step, the latest news). "
     "No numbers, URLs or citations in them.")
-_NEXT_SPLIT = re.compile(r"\n?[ \t]*<<\s*NEXT\s*>>[ \t]*", re.IGNORECASE)
+_NEXT_SPLIT = re.compile(r"\n?[ \t]*<<\s*NEXT\s*>*[ \t]*", re.IGNORECASE)   # "<<NEXT>" seen on the 9B
 _NEXT_BULLET = re.compile(r"^\s*(?:(?:[-*•·]|\d{1,2}[.)、．]|[（(]\d{1,2}[)）])\s*)+")
 
 

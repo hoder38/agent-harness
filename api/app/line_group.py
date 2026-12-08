@@ -74,7 +74,8 @@ SYSTEM = (
 # refusals. Replay of 6 cues × 2 logs × 3: AI/virtual/no body 17/36 with the old persona-only rule, 7/36 with the
 # always-in-character rule, 4/36 with the last sentence here too (3 of them copied that line still in the log).
 LOG_REMINDER = (
-    "\n\n(The log above is background only. Answer only the next request. A story or other creative request gets a "
+    "\n\n(The log above is background only. Answer only the next request. Lines from 助理(你) are what you said "
+    "earlier: stay consistent with them and carry the topic on when the request follows up, but never copy them. A story or other creative request gets a "
     "new piece with invented characters and setting, using nothing from the log: no topics, pictures, members' "
     "names or your earlier replies. Stay in character as 小安, a real woman: never say you are an AI or virtual or "
     "have no body; decline in character.)"
@@ -596,6 +597,7 @@ def group_policy() -> dict[str, Any]:
     pol["clarify"] = {**(pol.get("clarify") or {}), "max_rounds": 0}
     g = pol.setdefault("grounding", {})
     g["mode"] = "cite_only"
+    g["next_steps"] = {"enabled": False}   # owner-only (§12d); groups get no follow-up suggestions
     g["per_turn"] = {**(g.get("per_turn") or {}), "max_active_s": _c("graph_active_s", 25)}
     g["reserve_for_compose"] = {**(g.get("reserve_for_compose") or {}), "seconds": _c("compose_reserve_s", 10)}
     return pol
@@ -612,9 +614,10 @@ def _shorten_bot(e: dict[str, Any], chars: int) -> dict[str, Any]:
 async def select_entries(es: list[dict[str, Any]], question: str,
                          quoted_id: str | None) -> list[dict[str, Any] | int]:
     """The timeline the model sees (old → new): every entry while short or when the question asks about the whole
-    chat (and quotes nothing); else the newest `keep_recent`, the quoted one, and up to `top_k` older member
-    messages the local reranker scores ≥ `min_score` and ≥ `min_score_ratio` × the best score; the quoted entry and
-    each match bring `neighbors` entries on each side. When nothing matches (or the reranker fails) the newest
+    chat (and quotes nothing); else the newest `keep_recent`, the quoted one, and up to `top_k` older entries
+    (member messages, and bot replies when `rank_bot_replies`) the local reranker scores ≥ `min_score` and
+    ≥ `min_score_ratio` × the best score, plus the bot's newest `keep_bot_turns` replies; the quoted entry, each
+    match and each of those replies bring `neighbors` entries on each side. When nothing matches (or the reranker fails) the newest
     `fallback_recent` are kept instead. An int stands for that many skipped entries. Bot replies other than
     the newest and the quoted one are cut to `bot_reply_chars` (the model copied its own earlier, wrong reply,
     2026-12-01). The reranker is local. Nothing is stored."""
@@ -632,8 +635,13 @@ async def select_entries(es: list[dict[str, Any]], question: str,
 
     first_recent = len(es) - int(_c("keep_recent", 8))
     quoted = {i for i, e in enumerate(es) if e["id"] == quoted_id}
-    keep = set(range(first_recent, len(es))) | around(quoted)
-    cand = [i for i in range(first_recent) if es[i]["type"] != "bot" and i not in keep]
+    # the bot's own newest exchanges stay whatever the reranker says: a vague follow-up (「你剛剛推薦的第二家」)
+    # scores ~0.005 against the reply it follows up (2026-12-08), so ranking alone loses the thread
+    n_own = int(_c("keep_bot_turns", 3))
+    own = [i for i, e in enumerate(es) if e["type"] == "bot"][-n_own:] if n_own > 0 else []
+    keep = set(range(first_recent, len(es))) | around(quoted) | around(set(own))
+    bots = bool(cfg().get("rank_bot_replies", True))   # earlier replies can be relevant too (topic carries on)
+    cand = [i for i in range(first_recent) if (bots or es[i]["type"] != "bot") and i not in keep]
     hits: set[int] = set()
     if cand and question.strip():
         from .rag.embed import rerank

@@ -475,12 +475,25 @@ async def test_long_timeline_keeps_recent_quoted_and_relevant_and_cuts_old_bot_r
     es = _tl(130, bot_every=5)
     out = await lg.select_entries(es, "問題", quoted_id="50")
     ids = [x["id"] for x in out if isinstance(x, dict)]
-    assert ids == ["2", "3", "4", "49", "50", "51"] + [str(i) for i in range(122, 130)]   # ±1 around match, quote
+    own = ["114", "115", "116", "119", "120", "121"]                 # newest 3 bot replies ±1 (125 is recent)
+    assert ids == ["2", "3", "4", "49", "50", "51"] + own + [str(i) for i in range(122, 130)]   # ±1 match, quote
     assert out[0] == 2 and sum(x for x in out if isinstance(x, int)) == 130 - len(ids)
     bots = {x["id"]: x["text"] for x in out if isinstance(x, dict) and x["type"] == "bot"}
     assert bots["50"] == es[50]["text"] and bots["125"] == es[125]["text"]     # quoted, newest: whole
-    short = {x["id"]: x["text"] for x in await lg.select_entries(es[:16], "問題", None)}
-    assert short["15"] == es[15]["text"] and short["10"].endswith("…") and len(short["10"]) == 41
+    long = [{**e, "text": e["text"] * 4} for e in es[:16]]
+    short = {x["id"]: x["text"] for x in await lg.select_entries(long, "問題", None)}
+    assert short["15"] == long[15]["text"] and short["10"].endswith("…") and len(short["10"]) == 301
+
+    async def bot_hit(q, docs):
+        return [0.5 if "訊息35 " in d else 0.0 for d in docs]
+
+    monkeypatch.setattr(embed, "rerank", bot_hit)                  # an earlier bot reply is relevant: the topic
+    ids = [x["id"] for x in await lg.select_entries(es, "那後來呢", None) if isinstance(x, dict)]
+    assert ids[:3] == ["34", "35", "36"]                           # carries on, with the question it answered
+    base = lg.cfg()
+    monkeypatch.setattr(lg, "cfg", lambda channel=None: {**base, "rank_bot_replies": False})
+    ids = [x["id"] for x in await lg.select_entries(es, "那後來呢", None) if isinstance(x, dict)]
+    assert "35" not in ids                                          # off: member messages only (→ fallback)
 
     async def down(q, docs):
         return None
@@ -493,6 +506,10 @@ async def test_long_timeline_keeps_recent_quoted_and_relevant_and_cuts_old_bot_r
         return [0.001] * len(docs)
 
     monkeypatch.setattr(embed, "rerank", unrelated)                # nothing scores well: the same fallback
+    old_bot = _tl(40)
+    old_bot[2] = {**old_bot[2], "type": "bot"}                     # 小安's only reply, far back
+    ids = [x["id"] for x in await lg.select_entries(old_bot, "你剛剛推薦的第二家在哪", None) if isinstance(x, dict)]
+    assert ids[:3] == ["1", "2", "3"]                              # kept with its question: the topic carries on
     ids = [x["id"] for x in await lg.select_entries(es, "週末要幹嘛", None) if isinstance(x, dict)]
     assert ids == [str(i) for i in range(114, 130)]
     assert len(await lg.select_entries(es, "剛剛大家在聊什麼", None)) == 130   # summary question: everything
@@ -649,3 +666,7 @@ def test_drop_repeats_removes_a_looped_answer_but_keeps_short_lines_and_links():
     assert lg.drop_repeats("好。好。今天很熱。") == "好。好。今天很熱。"
     tail = "搜尋結果：\n• T — https://x.tw"
     assert lg.drop_repeats(f"{story}{story}\n\n{tail}") == f"{story}\n\n{tail}"
+
+
+def test_group_policy_has_no_next_steps():
+    assert lg.group_policy()["grounding"]["next_steps"] == {"enabled": False}

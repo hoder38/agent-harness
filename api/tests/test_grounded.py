@@ -725,6 +725,7 @@ async def test_next_steps_not_asked_for_chat_cpu_or_private_line(cite, kw):
 def test_split_next_steps_without_marker_or_disabled():
     from app.graphs.grounded import split_next_steps
     assert split_next_steps("plain answer", 3) == ("plain answer", [])
+    assert split_next_steps("a<<NEXT>\n- 價格？", 3) == ("a", ["價格？"])   # one '>' short
     assert split_next_steps("a\n<< next >>\n1. 價格？\n# x\n<y>", 0) == ("a", [])
     assert split_next_steps("a\n<<NEXT>>\n1. 價格？\n（2）價格?\n# x\n「歷史？」", 3, question="歷史") == ("a", ["價格？"])
 

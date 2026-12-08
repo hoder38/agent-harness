@@ -336,7 +336,14 @@ group_bot:
   neighbors: 1                 # each match and the quoted entry also keep this many entries on each side (2026-12-02:
                                # 「那家店要排多久」 kept the question 排隊要多久 but not its answer 大概四十分鐘)
   fallback_recent: 16          # no match (vague 「週末要幹嘛」 scored ≤ 0.001) or reranker down: the newest this many
-  bot_reply_chars: 40          # older bot replies (not the newest / quoted) cut to this, links removed
+  # Older bot replies (not the newest / quoted) are cut to this, links removed. 40 until 2026-12-08 (copying an old
+  # reply, 2026-12-01); owner 2026-12-08: 300 so a topic carries on. The copy-prone cases stay guarded by
+  # members_only_task_types / no_timeline_task_types below and the prompt's "never copy them" line.
+  bot_reply_chars: 300
+  keep_bot_turns: 3            # long timelines: the bot's newest replies (+ the message each answered) always stay;
+                               # a vague follow-up scored ~0.005 against its own earlier reply (2026-12-08). 0 = off
+  rank_bot_replies: true       # long timelines: older bot replies can be picked by the reranker too (with ±neighbors,
+                               # so the member question they answered comes along); false = member messages only
   router_prev_chars: 300       # the router also gets the quoted message, else the previous bot reply / cue (2026-12-02)
   no_timeline_task_types: [creative]   # only the quoted message, no timeline (2026-12-02 replay: stories and jokes
                                # copied old bot replies 5/15 with the timeline, 0/15 without)
