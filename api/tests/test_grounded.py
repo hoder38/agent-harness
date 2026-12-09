@@ -685,6 +685,7 @@ async def test_recent_news_questions_skip_the_web_only_with_enough_strong_hits(n
         "https://news.ltn.com.tw/1", "https://news.ltn.com.tw/2", "https://www.cwa.gov.tw/x"]
     text = out["answer"]["text"]   # news links first, then the search results without repeats
     assert text.index("新聞庫：") < text.index("搜尋結果：") and text.count("https://news.ltn.com.tw/1") == 1
+    assert "https://news.ltn.com.tw/2" not in text   # weak hit: given to compose, not listed
     g, _, web, calls = news_graph({"plan_search": {"queries": [{"query": "openai pricing"}]}, "compose": "x"},
                                   [_news_hit(1, 0.9)])
     await run(g, inp("OpenAI API 多少錢"))

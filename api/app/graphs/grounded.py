@@ -1700,8 +1700,11 @@ def build_grounded_graph(
             parts.append(L["sources"] + "\n" + "\n".join(lines))
         shown = {s["sources"][sid][k] for sid in cited.values() for k in ("url", "final_url") if k in s["sources"][sid]}
         # News-list items the answer used, listed like search results (owner, 2026-12-09); cited ones are above.
+        # Only strong hits are listed; weak ones still reach compose (owner 2026-12-09). A news topic has no web
+        # results, so its items are all listed.
         news_lines = [so for so in (s.get("sources") or {}).values()
-                      if so.get("tier_reason") == "news list" and so["url"] not in shown][:news_links]
+                      if so.get("tier_reason") == "news list" and so["url"] not in shown
+                      and (s.get("news_topic") or float(so.get("score") or 0) >= news_skip_score)][:news_links]
         if news_lines:
             parts.append(L["news"] + "\n" + "\n".join(
                 f"• {short(so.get('title') or so['domain'])} — {so['url']} ({so.get('news_when') or so.get('published_at')})"

@@ -1111,7 +1111,8 @@ whatever a search engine returns. SearXNG was rejected as the source: with only 
   - **Links** (owner, 2026-12-09): with `grounding.citations` off answers carry no `[n]` sources, so the news items
     a turn used are listed after the answer under 「新聞庫：」 (`• title — url (outlet Taipei time)`, at most
     `news.search.links` 5, in search order), ahead of 「搜尋結果：」 which then skips the same URLs. The group
-    timeline strips this block like the search links.
+    timeline strips this block like the search links. Only strong hits (≥ `skip_web_score`) are listed; weak
+    ones still reach compose but are not shown (owner 2026-12-09). A news topic (no web) lists all its items.
   - Each lookup logs, without content, `news list: N hits, M strong, mode headlines|search|keyword, jev, freshness,
     web skipped|searched` (the first day had no record of whether the news list was used).
   - **Topics** (`news.topics`, e.g. 安芝儇 with the aliases 安芝環, 안지현, An Ji-hyun): items are tagged at ingest
