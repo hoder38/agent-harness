@@ -1087,6 +1087,10 @@ whatever a search engine returns. SearXNG was rejected as the source: with only 
     台股 (「台積電股價」 stays as it is).
   - **Headlines** (no subject left, e.g. 「今天新聞頭條有什麼」): the span's clusters ranked by how many outlets
     reported them (Google News items count per source, the others per feed prefix), `headlines_k` (8), score 1.0.
+  - **Section headlines** (the subject is only a section name, e.g. 「今天娛樂新聞」): the same, limited to the
+    feeds of the matching `news.sections` entry (娛樂 → ltn_entertainment, 科技 → cna_tech/ithome/technews/hn …),
+    today when no time is named. A section with nothing today (趣聞) falls back to its items from the retention week.
+    Reranking the bare word 「娛樂」 scored every item low and sent the question to the web as well.
   - **Ranked**: vector candidates from the span, then the reranker, then one item per cluster above `min_score`.
     With fewer than `skip_web_min` hits ≥ `skip_web_score` (the web would be searched), **keyword** matches are
     merged in by score: the subject in the title scores `keyword_score` (0.7), only in the summary

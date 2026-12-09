@@ -510,6 +510,20 @@ news:                        # §10e: app/news.py; RSS polled by agent-scheduler
   retention_days: 7          # items older than this (by published_at) are deleted hourly
   cluster_threshold: 0.82    # title+summary cosine: ≥ this joins an item from the last `cluster_days` (same event)
   cluster_days: 3
+  # A question whose subject is only a section name lists that section's headlines (owner 2026-12-09: 「今天娛樂新聞」
+  # went to the web: 「娛樂」 alone reranks every item low). words: regex matched against the whole subject.
+  sections:
+    - { words: "娛樂|影劇|演藝|藝人|明星|八卦|娛樂圈", feeds: [ltn_entertainment] }
+    - { words: "體育|運動|球賽|賽事|體壇", feeds: [ltn_sports] }
+    - { words: "趣聞|奇聞|新奇|有趣|好玩", feeds: [ltn_novelty] }
+    - { words: "財經|經濟|產業|商業", feeds: [ltn_business, cna_finance] }
+    - { words: "政治|政壇|政府", feeds: [ltn_politics, cna_politics] }
+    - { words: "國際|世界|外國|海外", feeds: [ltn_world, cna_intl, bbc_zh, dw_zh, rfi_zh, bbc_world] }
+    - { words: "社會", feeds: [ltn_society, cna_social] }
+    - { words: "生活|健康", feeds: [ltn_life, cna_life] }
+    - { words: "地方", feeds: [ltn_local] }
+    - { words: "兩岸|大陸|中國", feeds: [cna_mainland] }
+    - { words: "科技|3C|資訊|IT|AI", feeds: [cna_tech, ithome, technews, hn] }
   search:
     candidates: 30           # vector candidates before the reranker
     top_k: 5                 # news sources added to a turn (one per cluster)

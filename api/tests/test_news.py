@@ -91,3 +91,21 @@ async def test_weak_ranked_hits_get_keyword_matches(monkeypatch):
 
     monkeypatch.setattr(news, "_ranked", strong)
     assert [h["cluster_id"] for h in await SEARCH("今天股市如何")] == [1, 2]   # enough: no keyword query
+
+
+async def test_section_name_lists_that_sections_headlines(monkeypatch):
+    calls = []
+
+    async def headlines(span, k, feeds=None):
+        calls.append(feeds)
+        return [] if len(calls) == 1 and feeds == ["ltn_novelty"] else [{"cluster_id": 1, "score": 1.0}]
+
+    async def ranked(*a):
+        raise AssertionError("a section question is not reranked")
+
+    monkeypatch.setattr(news, "_headlines", headlines)
+    monkeypatch.setattr(news, "_ranked", ranked)
+    assert news.section_feeds("娛樂") == ["ltn_entertainment"] and news.section_feeds("娛樂公司") == []
+    assert await SEARCH("今天娛樂新聞有什麼") and calls[-1] == ["ltn_entertainment"]
+    calls.clear()
+    assert await SEARCH("今天趣聞") and calls == [["ltn_novelty"], ["ltn_novelty"]]   # none today: the week's

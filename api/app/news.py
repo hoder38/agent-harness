@@ -313,7 +313,8 @@ async def search(query: str, *, topic: str | None = None, days: int | None = Non
     publishers reported its event), mode.
     - topic: that topic's items, newest first, no score floor.
     - a time word (今日/昨日/最近/這週/a date) and no subject left (「今天頭條」): headlines, the events of that span
-      reported by the most publishers (mode `headlines`, score 1.0).
+      reported by the most publishers (mode `headlines`, score 1.0); a subject that is only a section name
+      (`news.sections`, 「今天娛樂新聞」) the same within that section's feeds, today when no time is named.
     - otherwise the subject (the question without time and news words) by vector candidates → reranker → one item
       per cluster within the span. With fewer than `skip_web_min` hits scoring ≥ `skip_web_score` (the graph would
       search the web), items naming the subject are added after the strong ones (mode `keyword`): in the title
@@ -329,6 +330,14 @@ async def search(query: str, *, topic: str | None = None, days: int | None = Non
     subj = query if topic else (subject(query) or ("" if timed else query))
     if not subj:
         return await _headlines(span, int(sc.get("headlines_k", 8)))
+    if not topic and (feeds := section_feeds(subj)):   # 「今天娛樂新聞」: that section's headlines (today if no time)
+        hk = int(sc.get("headlines_k", 8))
+        today = not timed or bool(_TODAY.search(query))
+        hits = await _headlines(span if timed else window("今天"), hk, feeds)
+        if not hits and today:   # a slow section (趣聞: a few items a week): its latest, dates in the excerpts
+            week = datetime.now(TZ) - timedelta(days=int(cfg().get("retention_days", 7)))
+            hits = await _headlines((week, datetime.now(TZ)), hk, feeds)
+        return hits
     hits = await _ranked(subj, span, topic, k, 0.0 if topic else float(sc.get("min_score", 0.3)))
     sure = float(sc.get("skip_web_score", 0.7))
     if not topic and sum(h["score"] >= sure for h in hits) < int(sc.get("skip_web_min", 2)):
@@ -345,10 +354,21 @@ async def _rows(sql: str, args: tuple) -> list[dict[str, Any]]:
         return await cur.fetchall()
 
 
-async def _headlines(span: tuple[datetime, datetime], k: int) -> list[dict[str, Any]]:
+def section_feeds(subj: str) -> list[str]:
+    """The feeds of a news section when the subject is only its name (`news.sections`: 娛樂 → ltn_entertainment)."""
+    for sec in cfg().get("sections") or []:
+        if re.fullmatch(str(sec["words"]), subj.strip()):
+            return [str(f) for f in sec["feeds"]]
+    return []
+
+
+async def _headlines(span: tuple[datetime, datetime], k: int,
+                     feeds: list[str] | None = None) -> list[dict[str, Any]]:
+    only = " AND n.feed = ANY(%s)" if feeds else ""
     rows = await _rows(
         f"""SELECT DISTINCT ON (n.cluster_id) {_COLS} FROM news_items n
-            WHERE n.published_at >= %s AND n.published_at < %s ORDER BY n.cluster_id, n.published_at""", span)
+            WHERE n.published_at >= %s AND n.published_at < %s{only} ORDER BY n.cluster_id, n.published_at""",
+        (*span, feeds) if feeds else span)
     rows.sort(key=lambda r: (-r["outlets"], -r["published_at"].timestamp()))
     return [{**r, "score": 1.0, "mode": "headlines"} for r in rows[:k]]
 
