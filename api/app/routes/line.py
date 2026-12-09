@@ -9,7 +9,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
 from fastapi.responses import Response
 
-from .. import config, line_group, media, pipeline, state
+from .. import config, line_group, media, pipeline, sender_icon, state
 from ..channels import line
 from ..models import Job
 from ..settings import get_settings
@@ -110,6 +110,20 @@ async def _handle_media(msg: dict[str, Any], job: Job, delivery: dict[str, Any],
     if run_id and media.is_heavy(att["kind"]) and reply_token:
         # Video and large files take a while: ack now with the free reply token, push the answer later.
         await line.reply(reply_token, "⏳ 處理中,完成後會通知你。")
+
+
+@router.get("/line/media/icon-{version}.jpg")
+async def sender_icon_file(version: str, full: int = 0, p: int = 0) -> Response:
+    """Today's person picture, the `sender.iconUrl` of group replies (sender_icon.py)."""
+    path = sender_icon.icon_path(version, bool(full))
+    if path is None:
+        raise HTTPException(404)
+    if p:   # preview of the uncropped picture
+        import asyncio
+
+        data = await asyncio.to_thread(media.jpeg_bytes, path, 240)
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+    return Response(path.read_bytes(), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/line/media/{token}.jpg")

@@ -1073,6 +1073,11 @@ whatever a search engine returns. SearXNG was rejected as the source: with only 
   parameters dropped). Dates: RFC 822, ISO 8601 or iThome's `YYYY-MM-DD  HH:MM:SS` in Taipei time; dates before 2000
   fall back to `fetched_at` and future dates are clamped to now. One broken feed only records `error` in Redis
   `news:feed:<name>`. The first run stored 729 items from 25 feeds in about 20 s.
+- **Sender icon** (`app/sender_icon.py`, `news.sender_icon`, cron daily 06:10 on agent-scheduler): the last 24 h of
+  news tagged with a `news.topics` person (安芝儇; optional extra `feeds`), most-reported event first; none usable → the previous icon stays;
+  the article's og:image (feeds carry none; fetched through the open squid port 4751, so no allowlist entry per outlet) is cropped
+  to a 512 px square (upper-biased for faces) under `files_root/line-group/sender/`, and LINE group replies carry
+  `sender.iconUrl` = `<public_base_url>/line/media/icon-<version>.jpg`. No usable picture keeps yesterday's icon.
 - **Table** `news_items`: url (unique), feed, source, title, summary, published_at, cluster_id, topics, embedding
   (qwen3-embedding, title and summary). A new item joins the cluster of its nearest item from the last
   `cluster_days` (3) when cosine ≥ `cluster_threshold` (0.82: 0.82–0.90 was the same event told differently, ≥ 0.90

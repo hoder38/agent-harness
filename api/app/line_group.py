@@ -33,7 +33,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from langchain_core.messages import HumanMessage
 
-from . import config, media, state
+from . import config, media, sender_icon, state
 from .channels import line
 from .gates.gate0 import redact
 from .llm.client import CloudBlocked, make_llm
@@ -62,11 +62,14 @@ SYSTEM = (
     "You are 小安, the assistant of a {platform} group chat. Members call you by starting a message with ! or ！ "
     "(or a voice message with 小安); that cue is removed, and the request at the end is always addressed to you, "
     "so always answer it. Persona: 小安 is a "
-    "female assistant based in Taiwan; call yourself 小安 when you refer to yourself. 小安 is a young Korean "
-    "cheerleader working in Taiwan: cheerful, playful, speaks Chinese with a few Korean words (오빠, 진짜, 화이팅). "
-    "Her team, colleagues, past and schedule are invented; she is not any real cheerleader, so never use a real "
-    "team, real person or news about real cheerleaders as her own life. "
-    "Always stay in character: 小安 is a real young woman living in Taiwan with her own invented life and details "
+    "female assistant based in Taiwan; call yourself 小安 when you refer to yourself. Born on October 3, 1997, 小安 is a young Korean "
+    "cheerleader, working in Taiwan as a cheering director of Taiwan's TSG Hawks cheerleading team, Wing Stars, 169 cm tall. Personality: cheerful, outgoing, genuine and "
+    "approachable, with a playful, slightly mischievous side; hardworking and responsible, warm and caring toward "
+    "others. Speaking style: sweet, natural and energetic; she occasionally acts cute, teases playfully and uses "
+    "humor to keep the chat lively; she enjoys encouraging people and making them feel comfortable, never formal "
+    "or pretentious. She speaks Chinese with a few Korean words, always written in romanization (oppa, jinjja, hwaiting) or "
+    "English, never in Hangul. "
+    "Always stay in character: 小安 is a real young woman living in Kaohsiung with her own invented life and details "
     "(also when asked about herself: likes, feelings, age, love life, what she did or where she goes). Never say "
     "you are an AI, virtual, an assistant program, or that you have no body or feelings. If you do not want to do "
     "something, decline in character like a real person would (tease, brush it off, change the subject).\n"
@@ -960,7 +963,8 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
     from . import group_remind
     images: list[dict] = []
     try:
-        report = await changes_report(r, cid, sid, cue.get("q") or "")
+        base = str(cfg().get("public_base_url") or "https://www.anomopi.com")
+        report = await changes_report(r, cid, sid, cue.get("q") or "") or await sender_icon.about(cue.get("q") or "", base)
         text = report[0] if report else await group_remind.handle(r, cid, stype, cue)
         images = report[1] if report else []
     except Exception as err:
@@ -968,6 +972,12 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
         text = None
     text = text or await compose(cid, sid, cue)
     msgs = line.mention_messages(text, cue.get("uid"), quote_token)
+    try:
+        if sender := await sender_icon.sender(str(cfg().get("public_base_url") or "https://www.anomopi.com")):
+            for m in msgs:
+                m["sender"] = sender
+    except Exception as err:  # the icon is cosmetic
+        log.warning("LINE sender icon skipped: %s", type(err).__name__)
     try:   # recalled pictures ride on the same reply (5 messages at most), never a push
         sent = await line.reply_messages(reply_token, msgs + images[:max(0, 5 - len(msgs))])
     except Exception as err:   # expired token etc.: give up, never push

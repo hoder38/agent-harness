@@ -539,6 +539,13 @@ news:                        # §10e: app/news.py; RSS polled by agent-scheduler
     keyword_summary_score: 0.5   # subject only in the summary (named in passing): kept, but not enough to skip the web
     skip_web_score: 0.7      # this many hits ≥ this score answer the turn without a web search
     skip_web_min: 2
+  sender_icon:               # app/sender_icon.py: once a day (cron 06:10, worker.py) a person's news picture
+    enabled: true            # becomes the sender.iconUrl of LINE group replies; topic people first, then `feeds`
+    feeds: []                # extra feeds besides topic people (none: only 安芝儇 news)
+    window_h: 24
+    zoom: 2                  # crop this many times closer (the face looked small in LINE's round icon)
+    focus: [0.45, 0.4]       # centre of the zoom as fractions of the square picture (x, y)
+    tries: 12                # candidate articles tried for an og:image per run
   topics:                    # tagged at ingest by alias match; questions naming one use only the news list
     - name: 安芝儇
       aliases: [安芝環, 안지현, An Ji-hyun, Ahn Ji-hyun]

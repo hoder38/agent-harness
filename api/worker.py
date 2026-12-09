@@ -3,7 +3,7 @@ from arq import cron, func
 from arq.connections import RedisSettings
 
 from app.config import load_yaml
-from app import group_remind, history, news, schedules
+from app import group_remind, history, news, schedules, sender_icon
 from app.jobs import alerts, copilot_jobs, media_jobs, memory_jobs, todo_jobs
 from app.tools.answer_eval import answer_eval_job
 from app.jobs.worker import run_agent, shutdown, startup
@@ -72,6 +72,7 @@ class CronSettings:
         cron(memory_jobs.sweep_memory_ttl, minute={7}, second={0}, unique=True, timeout=300),
         cron(schedules.schedules_cron, second={5}, unique=True, timeout=55),
         cron(group_remind.remind_cron, second={2}, unique=True, timeout=50),
+        cron(sender_icon.sender_icon_cron, hour={6}, minute={10}, second={0}, unique=True, timeout=120, run_at_startup=False),
         cron(news.news_cron, minute=set(range(2, 60, 5)), second={25}, unique=True, timeout=280),
     ]
     on_startup = _cron_startup

@@ -109,3 +109,28 @@ async def test_section_name_lists_that_sections_headlines(monkeypatch):
     assert await SEARCH("今天娛樂新聞有什麼") and calls[-1] == ["ltn_entertainment"]
     calls.clear()
     assert await SEARCH("今天趣聞") and calls == [["ltn_novelty"], ["ltn_novelty"]]   # none today: the week's
+
+
+def test_sender_icon_og_image_and_square_crop():
+    import io
+
+    from PIL import Image
+
+    from app import sender_icon
+
+    page = '<meta property="og:image" itemprop="image" content="https://img.ltn.com.tw/a.jpg?x=1&amp;y=2" />'
+    assert sender_icon.og_image(page) == "https://img.ltn.com.tw/a.jpg?x=1&y=2"
+    assert sender_icon.og_image('<meta property="og:image" content="http://x/a.jpg">') is None
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 600), "red").save(buf, "PNG")
+    out = Image.open(io.BytesIO(sender_icon.square_jpeg(buf.getvalue(), 64)))
+    assert out.size == (64, 64) and out.format == "JPEG"
+
+
+def test_sender_icon_question_detection():
+    from app import sender_icon
+
+    for q in ["你的頭像是誰", "大頭貼是誰啊", "你用的照片哪來的", "那張圖片可以給我看原圖嗎 你的圖"]:
+        assert sender_icon._ASK.search(q), q
+    for q in ["今天有什麼新聞", "幫我看這張照片", "天氣如何"]:
+        assert not sender_icon._ASK.search(q), q
