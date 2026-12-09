@@ -185,7 +185,7 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   authority ranking, page reading (local tiers always; cloud tiers when SearXNG answered) and the code-appended
   `search_links` (5) list as the chat. Before, a tool loop with only snippets left the links to the model, which
   mostly dropped them. Group differences (`line_group.group_policy`, `run_graph`): the group's own system prompt
-  (`base_system`, not the owner's assistant; persona 小安, a female assistant based in Taiwan, tone only); messages = the timeline + quoted message as one `<untrusted>` block,
+  (`base_system`, not the owner's assistant; persona 小安, a female assistant based in Taiwan, since 2026-12-09 a fictional Korean cheerleader there, tone only); messages = the timeline + quoted message as one `<untrusted>` block,
   then the question; no clarifying questions or intent confirmation (a group cannot answer back); shopping, KB and
   memories off (`kb`/`recall` return nothing); no history summary; the chat's "我理解為" echo line dropped; a quoted
   picture goes to cloud tiers as the image. Search is `group_search`: Brave until this month's Brave count (all
@@ -1066,7 +1066,9 @@ whatever a search engine returns. SearXNG was rejected as the source: with only 
     news does not mention it" when there are no items.
   - The group persona (小安) is never presented as the topic person. Requests to answer in her first person or base
     the persona on her were declined: a real, living person must not be impersonated, least of all by a persona
-    that accepts adult requests.
+    that accepts adult requests. Instead (owner, 2026-12-09) 小安 became a fictional Korean cheerleader working in
+    Taiwan: invented team, colleagues, past and schedule, told never to use a real team, real person or news about
+    real cheerleaders as her own life.
 
 ## 11. GPU governor
 
