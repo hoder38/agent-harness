@@ -1038,10 +1038,11 @@ whatever a search engine returns. SearXNG was rejected as the source: with only 
 
 - **Feeds** (`news.feeds` in policy.yaml; their domains are in `egress-allowlist.txt`, fetched through the strict
   squid port): the 自由時報 categories politics, society, world, business, life, local, entertainment, sports
-  and novelty (every 30 min, because one fetch covers about an hour); 中央社 (7 categories), 公視, Google News TW
+  and novelty plus 聯合新聞網 `udn.com/news/rssfeed/` (latest across sections, about 100 items covering 1.3 h)
+  (every 30 min, because one fetch covers about an hour); 中央社 (7 categories), 公視, Google News TW
   top stories, BBC 中文, DW 中文, RFI 中文, BBC World, iThome, TechNews and Hacker News (every 60 min). Not used:
   Yahoo 奇摩 (100 items an hour, mostly gossip), `ltn_all` (the union of the categories), 自由時報 opinion
-  (month-old columns) and udn.com (its RSS returns only empty items). Measured 2026-12-09: 自由時報 overlaps the
+  (month-old columns) and the per-section udn feeds `udn.com/rssfeed/news/2/<id>` (only empty items). Measured 2026-12-09: 自由時報 overlaps the
   other feeds on about 8% of items at cosine ≥ 0.85, and those overlaps were mostly with Yahoo.
 - **Ingest** (`app/news.py`, `news_cron` on agent-scheduler every 5 minutes; each feed has its own `every_min`):
   conditional GET with ETag and Last-Modified, parsing of RSS 2.0, RDF and Atom, canonical URLs (tracking

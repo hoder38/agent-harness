@@ -518,7 +518,6 @@ news:                        # §10e: app/news.py; RSS polled by agent-scheduler
       aliases: [安芝環, 안지현, An Ji-hyun, Ahn Ji-hyun]
   feeds:                     # domains must be in config/egress-allowlist.txt; every_min ≥ the 5-minute tick
     # 自由時報 categories (ltn_all is their union; opinion keeps month-old columns): an hour of news per fetch.
-    # udn.com RSS returns only empty items (2026-12-09), so it is not listed.
     - { name: ltn_politics, url: "https://news.ltn.com.tw/rss/politics.xml", every_min: 30 }
     - { name: ltn_society, url: "https://news.ltn.com.tw/rss/society.xml", every_min: 30 }
     - { name: ltn_world, url: "https://news.ltn.com.tw/rss/world.xml", every_min: 30 }
@@ -528,6 +527,8 @@ news:                        # §10e: app/news.py; RSS polled by agent-scheduler
     - { name: ltn_entertainment, url: "https://news.ltn.com.tw/rss/entertainment.xml", every_min: 30 }
     - { name: ltn_sports, url: "https://news.ltn.com.tw/rss/sports.xml", every_min: 30 }
     - { name: ltn_novelty, url: "https://news.ltn.com.tw/rss/novelty.xml", every_min: 30 }
+    # 聯合新聞網 latest (~100 items ≈ 1.3 h per fetch); the old udn.com/rssfeed/news/2/<id> feeds are empty
+    - { name: udn, url: "https://udn.com/news/rssfeed/", every_min: 30 }
     # 中央社
     - { name: cna_politics, url: "https://feeds.feedburner.com/rsscna/politics", every_min: 60 }
     - { name: cna_intl, url: "https://feeds.feedburner.com/rsscna/intworld", every_min: 60 }

@@ -39,6 +39,7 @@ pypi.org
 files.pythonhosted.org
 # News list feeds (§10e, policy news.feeds)
 news.ltn.com.tw
+udn.com
 feeds.feedburner.com
 news.pts.org.tw
 news.google.com
