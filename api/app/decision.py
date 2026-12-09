@@ -217,7 +217,7 @@ def decide(
         queue = "background"
 
     return Decision(route=route, model=model, queue=queue, risky=risky, private=private,
-                    task_type=task_type, needs_web=router.needs_web, confirm_task=confirm_task, feedback=feedback,
+                    task_type=task_type, needs_web=router.needs_web, news=router.news, confirm_task=confirm_task, feedback=feedback,
                     tier=tier, tier_note=tier_note, reasons=reasons)
 
 

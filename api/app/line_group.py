@@ -851,7 +851,7 @@ async def run_graph(r, alias: str, rr, cid: str, sid: str, cue: dict[str, Any]) 
             "messages": msgs, "run_id": msgs[-1].id, "thread_id": f"lg:{cid}", "channel": CHANNEL.get(),
             "private": False, "model": alias, "force_clarify": False,
             "no_clarify": True,   # also skips the question rewrite: the search plan and the answer read the timeline
-            "task_type": rr.task_type, "needs_web": rr.needs_web, "confirm_task": [], "correction": None,
+            "task_type": rr.task_type, "needs_web": rr.needs_web, "news": rr.news, "confirm_task": [], "correction": None,
             "feedback": False, "attachments": bool(urls), "images": ["quoted"] if image else []})
     finally:
         await _account(r, alias, usage)

@@ -1071,13 +1071,31 @@ whatever a search engine returns. SearXNG was rejected as the source: with only 
   (qwen3-embedding, title and summary). A new item joins the cluster of its nearest item from the last
   `cluster_days` (3) when cosine ≥ `cluster_threshold` (0.82: 0.82–0.90 was the same event told differently, ≥ 0.90
   the same article). Hourly delete of items older than `retention_days` (7).
-- **Search** (`news.search`): vector candidates from the retention window, then the reranker, then one item per
-  cluster above `min_score`. The source excerpt carries the outlet, the Taipei time and how many items the cluster
-  has.
+- **Search** (`news.search`). The question is cleaned first (2026-12-09, after the first day's group questions
+  「今天頭條」「今天股市」「韓國大事」 all fell through to the web: vague questions reranked under `min_score`):
+  - `news.window`: time words set the span in Taipei days. 今日/今天/最新/剛剛 → today (at least the last 12 h),
+    昨日/昨天 → yesterday, 最近/近期/這週/本週/這禮拜/7天 → the last 7 days, a date (12/7, 12月7日) → that day if it
+    is inside the retention. Without one, the whole retention.
+  - `news.subject`: the question without time words, dates and fillers (新聞, 頭條, 大事, 有什麼, 嗎 …). 股市/股票/
+    大盤/加權指數 become 台股 unless another market or country is named (美, 日本, 韓, 港, A股 …).
+  - **Headlines** (no subject left, e.g. 「今天新聞頭條有什麼」): the span's clusters ranked by how many outlets
+    reported them (Google News items count per source, the others per feed prefix), `headlines_k` (8), score 1.0.
+  - **Ranked**: vector candidates from the span, then the reranker, then one item per cluster above `min_score`.
+    With no hit, a **keyword** fallback: title or summary containing the subject (title matches first, then
+    outlets, then time), score `keyword_score` (0.7).
+  - A topic search (below) has no score floor and is newest first. The source excerpt carries the outlet, the
+    Taipei time and how many outlets reported the event.
 - **Grounded graph** (`cite_research`, web chat and groups; groups keep it because `group_policy` leaves `news` on):
-  - When a `plan_search` query has freshness `pd` or `pw`, the graph searches the news list first. With
-    `skip_web_min` (2) hits scoring ≥ `skip_web_score` (0.7), the turn uses those hits and runs no web search;
-    otherwise the news hits go ahead of the web pages.
+  - **Jev decides** (owner, 2026-12-09): the router's `news` noul (asks about recent news, current events, a market,
+    the latest on a public person or event). At ≥ `news.search.jev_min` (0.5) the news list is read before the
+    search plan; with `skip_web_min` (2) hits scoring ≥ `skip_web_score` (0.7) the turn uses those hits and makes no
+    plan and no web search, otherwise the hits go ahead of the web pages. Calibration on 20 group questions: news,
+    stocks, events, a named person lately 0.66–0.98; weather, specs, how-to, chat, persona and drawing 0.02–0.11.
+    Below `jev_min` the news list is not read.
+  - Without a Jev score (Qwen, cloud or rules router: `news` is None) the graph reads it after planning when a
+    query has freshness `pd`/`pw` or the question has a time word (`news.window`).
+  - Each lookup logs, without content, `news list: N hits, M strong, mode headlines|search|keyword, jev, freshness,
+    web skipped|searched` (the first day had no record of whether the news list was used).
   - **Topics** (`news.topics`, e.g. 安芝儇 with the aliases 安芝環, 안지현, An Ji-hyun): items are tagged at ingest
     by alias match. A question that names a topic is answered only from that topic's items, before the task-type
     skip and with no web search. `NEWS_TOPIC_RULE` asks for third-person answers, nothing beyond the news, and "recent

@@ -43,3 +43,24 @@ def test_topics_match_any_alias_case_insensitively():
     assert news.topics_of("Rakuten Girls AN JI-HYUN 應援", topics) == ["安芝儇"]
     assert news.topics_of("安芝環今天主場", topics) == ["安芝儇"]
     assert news.topics_of("中職總冠軍", topics) == []
+
+
+def test_window_reads_time_words_and_dates():
+    tz = news.TZ
+    start, end = news.window("今天新聞頭條", NOW)    # 11:00 Taipei: at least the last 12 h
+    assert end == NOW and start == datetime(2026, 12, 8, 23, 0, tzinfo=tz)
+    start, end = news.window("昨天有什麼新聞", NOW)
+    assert (start, end) == (datetime(2026, 12, 8, tzinfo=tz), datetime(2026, 12, 9, tzinfo=tz))
+    start, end = news.window("這週台股", NOW)
+    assert (end - start).days == 7
+    start, end = news.window("12/7 的新聞", NOW)
+    assert start == datetime(2026, 12, 7, tzinfo=tz) and (end - start).days == 1
+    assert news.window("OpenAI API 多少錢", NOW) is None
+    assert news.window("11/1 的新聞", NOW) is None   # older than the retention
+
+
+def test_subject_drops_time_and_filler_words():
+    assert news.subject("今天新聞頭條有什麼") == ""
+    assert news.subject("今天股市如何") == "台股"
+    assert news.subject("韓國股市最近怎樣") == "韓國股市"
+    assert news.subject("今天韓國有發生什麼大事嗎") == "韓國"

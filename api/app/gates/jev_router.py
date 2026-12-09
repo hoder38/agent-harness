@@ -66,6 +66,14 @@ NOULS = {
     "feedback": ("The current message only comments on the assistant's earlier answer(s), grading or criticising or "
                  "praising them (right/wrong, 你錯了, 你算錯了, 你沒回答, score, the correct answer, too long), and "
                  "contains no new question or task and no restatement of the user's own request"),
+    # Read by the grounded graph (§10e, 2026-12-09): ≥ news.search.jev_min reads the news list before planning a
+    # search. Jev only (LLM routers leave RouterResult.news None; the graph then goes by time words). Calibration on
+    # 20 group questions: news, stocks, events, a named person lately 0.66-0.98; weather, specs, how-to, chat,
+    # persona, drawing 0.02-0.11.
+    "news": ("The current message asks about recent news or current events: what happened today, yesterday, "
+             "recently or this week, headlines, the latest on a public event, person, market (stock market today), "
+             "politics, disaster, sports result or entertainment story. Weather forecasts, general knowledge, how-to, "
+             "product specs, chat, opinions and creative writing are not news"),
     # Shadow only (§12d research tier, 2026-12-08): logged in decisions.router for replay, never read by decide().
     # Jev only: the LLM routers' JSON prompt does not ask it (RouterResult.research stays None). First live check
     # (15 msgs): chat/creative/maths/how-to 0.11-0.34, one quick lookup 0.34-0.60, multi-fact comparisons 0.92-0.94.
@@ -133,6 +141,7 @@ async def jev_route(text: str, timeout_s: float) -> RouterResult:
         needs_web=float(resp.nouls["needs_web"].noul),
         feedback=float(resp.nouls["feedback"].noul),
         research=float(resp.nouls["research"].noul),
+        news=float(resp.nouls["news"].noul),
         source="jev",
         latency_ms=int((time.monotonic() - t0) * 1000),
         raw=raw,

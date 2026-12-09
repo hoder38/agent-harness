@@ -510,7 +510,12 @@ news:                        # §10e: app/news.py; RSS polled by agent-scheduler
     candidates: 30           # vector candidates before the reranker
     top_k: 5                 # news sources added to a turn (one per cluster)
     min_score: 0.3           # reranker floor for general news (topic questions keep every topic hit)
-    freshness: [pd, pw]      # plan_search freshness that makes the graph read the news list first
+    jev_min: 0.5             # Jev `news` score at or above this: the news list is read before the search plan
+                             # (news 0.66-0.98, other questions 0.02-0.11 on 20 group questions, 2026-12-09)
+    freshness: [pd, pw]      # no Jev score (other routers): a plan with this freshness or a time word in the question
+                             # (今日/昨日/最近/這週/a date, news.window) reads the news list after planning
+    headlines_k: 8           # 「今天頭條」(time word, no subject): the span's events reported by the most publishers
+    keyword_score: 0.7       # subject in the title when the reranker passes nothing (「今天韓國大事」→ 韓國)
     skip_web_score: 0.7      # this many hits ≥ this score answer the turn without a web search
     skip_web_min: 2
   topics:                    # tagged at ingest by alias match; questions naming one use only the news list

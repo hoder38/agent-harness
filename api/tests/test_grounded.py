@@ -686,6 +686,27 @@ async def test_recent_news_questions_skip_the_web_only_with_enough_strong_hits(n
                                   [_news_hit(1, 0.9)])
     await run(g, inp("OpenAI API 多少錢"))
     assert not calls and web.searches == ["openai pricing"]   # not time-sensitive: no news lookup
+    g, _, web, calls = news_graph({"plan_search": {"queries": [{"query": "台股"}]}, "compose": "x"},
+                                  [_news_hit(1, 0.9), _news_hit(2, 0.8)])
+    await run(g, inp("這週台股"))   # a time word, whatever the plan's freshness
+    assert calls == [("這週台股", None)] and not web.searches
+
+
+async def test_jev_news_score_reads_the_news_list_before_planning(news_graph):
+    g, llm, web, calls = news_graph({"plan_search": PLAN, "compose": "x"}, [_news_hit(1, 0.9), _news_hit(2, 0.8)])
+    out, _ = await run(g, inp("守得住35000點嗎", news=0.73))
+    assert calls == [("守得住35000點嗎", None)] and not web.searches and "plan_search" not in llm.calls
+    assert len(out["sources"]) == 2
+    # Jev says not news: no news lookup even with a time word; weak hits keep the plan and the web search.
+    g, _, web, calls = news_graph({"plan_search": {"queries": [{"query": "天氣", "freshness": "pd"}]}, "compose": "x"},
+                                  [_news_hit(1, 0.9), _news_hit(2, 0.8)])
+    await run(g, inp("今天穿什麼", news=0.08))
+    assert not calls and web.searches[:1] == ["天氣"]
+    g, llm, web, _ = news_graph({"plan_search": {"queries": [{"query": "颱風"}]}, "compose": "x"},
+                                [_news_hit(1, 0.2)])
+    out, _ = await run(g, inp("颱風消息", news=0.68))
+    assert "plan_search" in llm.calls and web.searches == ["颱風"]
+    assert [so["url"] for so in out["sources"].values()][:1] == ["https://news.ltn.com.tw/1"]
 
 
 async def test_snippet_models_answer_from_search_snippets_and_local_still_reads_pages(make, policy):

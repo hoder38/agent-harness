@@ -55,6 +55,11 @@ async def kb_search(query: str, *, private: bool) -> list[dict]:
         return []
 
 
+def news_window(question: str):
+    from .. import news as newsmod
+    return newsmod.window(question)
+
+
 async def news_search(query: str, *, topic: str | None = None) -> list[dict]:
     """The news list (§10e). Never fails the turn: no hits on any error."""
     from .. import news as newsmod
@@ -458,6 +463,7 @@ def build_grounded_graph(
     news_fresh = set(news_s.get("freshness") or ["pd", "pw"])
     news_skip_score = float(news_s.get("skip_web_score", 0.7))
     news_skip_min = int(news_s.get("skip_web_min", 2))
+    news_jev_min = float(news_s.get("jev_min", 0.5))
     news_topics = news_cfg.get("topics") or []
     news_days = int(news_cfg.get("retention_days", 7))
     kb_skip = set(rag_cfg.get("skip_task_types") or ["chitchat"])
@@ -1491,6 +1497,25 @@ def build_grounded_graph(
             return {"budget": budget, "sources": {**kb_sources, **found}, "memories": mems, "news_topic": topic}
         if private or max_search <= 0 or s.get("feedback"):
             return {"budget": budget, **base}
+
+        async def read_news(first: int, fresh: list[str]) -> tuple[dict[str, dict], bool]:
+            hits = await news(s["question"])
+            strong = sum(float(h.get("score") or 0) >= news_skip_score for h in hits)
+            jev = s.get("news")
+            log.info("news list: %d hits, %d strong, mode %s, jev %s, freshness %s, web %s", len(hits), strong,
+                     hits[0].get("mode") if hits else "-", "-" if jev is None else f"{jev:.2f}",
+                     ",".join(fresh) or "-", "skipped" if strong >= news_skip_min else "searched")
+            return news_sources(hits, first), strong >= news_skip_min
+
+        # Jev says the question is about recent news: the news list first, and enough strong hits answer it with no
+        # search plan or web search (§10e, owner 2026-12-09).
+        news_found: dict[str, dict] = {}
+        jev_news = s.get("news")
+        if news_on and jev_news is not None and jev_news >= news_jev_min:
+            news_found, enough = await read_news(len(kb_sources) + 1, [])
+            if enough:
+                return {"budget": budget, "sources": {**kb_sources, **news_found}, "memories": mems}
+            base = {"sources": {**kb_sources, **news_found}, "memories": mems}
         kb_sure_hit = any(float(so.get("score") or 0) >= kb_sure for so in kb_sources.values())
         # About an attached file: the file is the source; the planner decides whether the web is needed too.
         always_search = always_search_cfg and not s.get("attachments")
@@ -1556,7 +1581,7 @@ def build_grounded_graph(
         entity = str(plan.get("entity") or "").strip() or None
         queries = [q for q in plan.get("queries") or [] if isinstance(q, dict) and str(q.get("query") or "").strip()]
         queries = queries or ([] if wx else [{"query": (entity or s["question"])[:200]}])
-        wx_sources = await weather_sources(wx, len(kb_sources) + 1) if wx else {}
+        wx_sources = await weather_sources(wx, len(kb_sources) + len(news_found) + 1) if wx else {}
         if wx and not wx_sources and not queries:  # weather API down: search instead
             queries = [{"query": f"{n} 天氣預報", "freshness": "pd"} for n, _, _ in wx]
         if wx_sources:  # the forecast answers plain weather queries (local Qwen writes them anyway)
@@ -1569,11 +1594,11 @@ def build_grounded_graph(
                     q.get("freshness") if q.get("freshness") in ("pd", "pw", "pm", "py") else None) for q in planned]
         planned = [(t, fr) for t, fr in planned if t]
         # Recent-news questions read the news list first; enough strong hits answer without a web search (§10e).
-        news_found: dict[str, dict] = {}
-        if news_on and any(fr in news_fresh for _, fr in planned):
-            news_hits = await news(s["question"])
-            news_found = news_sources(news_hits, len(kb_sources) + len(wx_sources) + 1)
-            if sum(float(h.get("score") or 0) >= news_skip_score for h in news_hits) >= news_skip_min:
+        # Without a Jev score (other routers): a pd/pw plan or a time word (今日/昨日/最近/這週/a date) reads it here.
+        fresh = sorted({fr for _, fr in planned if fr})
+        if news_on and jev_news is None and (any(fr in news_fresh for fr in fresh) or news_window(s["question"])):
+            news_found, enough = await read_news(len(kb_sources) + len(wx_sources) + 1, fresh)
+            if enough:
                 return {"budget": budget, "sources": {**kb_sources, **wx_sources, **news_found}, "memories": mems}
         if planned or wx_sources:  # the worker shows the queries to the owner
             get_stream_writer()({"search": [f"Open-Meteo: {n}" for n, _, _ in wx if wx_sources]

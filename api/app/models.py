@@ -64,6 +64,7 @@ class RouterResult(BaseModel):
     needs_web: float = 1.0    # answering needs a web search (rules router: unknown, so search)
     feedback: float = 0.0     # the message only judges earlier answers (right/wrong, praise), no new request
     research: float | None = None  # shadow (§12d): needs per-claim fact-checking; Jev only, not used by decide()
+    news: float | None = None      # asks about recent news (§10e); Jev only, None from the other routers
     source: Literal["jev", "qwen", "cloud_fast", "rules"]
     latency_ms: int = 0
     errors: list[str] = []
@@ -95,6 +96,7 @@ class Decision(BaseModel):
     private: bool = False
     task_type: str | None = None
     needs_web: float | None = None  # router's needs_web; None (older payloads) = search as before
+    news: float | None = None       # router's news score (Jev only); None = the graph goes by time words
     confirm_task: list[str] = []    # ≥2 task types to ask the owner to choose between (low router confidence)
     feedback: bool = False          # the owner is judging earlier answers: no new question, no clarify or search
     tier: AnswerTier = "chat"       # §12d answer tier; research only via /research (never automatic yet)

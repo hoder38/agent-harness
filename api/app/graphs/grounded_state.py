@@ -88,6 +88,7 @@ class GroundedState(MessagesState, total=False):
     images: list[str]                   # image attachment ids a cloud model also sees as pictures (§5)
     task_type: str | None               # router's (or the owner's confirmed) jev_router.TASK_TYPES key
     needs_web: float | None             # router's needs_web score; below grounding.web_threshold = no web search
+    news: float | None                  # router's news score (Jev); ≥ news.search.jev_min reads the news list first
     confirm_task: list[str]             # ask the owner to pick between these task types first
     answer_task_type: str | None        # router's reading of a free-text answer to that question
     intent_answered: bool               # internal: the last wait_answer answered the task-type question

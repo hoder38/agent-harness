@@ -211,7 +211,7 @@ async def _graph_input(graph, cfg: dict, payload: dict[str, Any], job: Job, deci
         return {"messages": [msg]}
     return {"messages": [msg], "run_id": run_id, "thread_id": job.thread_id, "channel": job.channel,
             "private": decision.private, "model": model, "force_clarify": decision.route == "clarify",
-            "no_clarify": False, "task_type": decision.task_type, "needs_web": decision.needs_web, "confirm_task": decision.confirm_task,
+            "no_clarify": False, "task_type": decision.task_type, "needs_web": decision.needs_web, "news": decision.news, "confirm_task": decision.confirm_task,
             "correction": payload.get("correction"), "feedback": decision.feedback, "tier": decision.tier,
             "attachments": bool(job.attachments),
             "images": [a.id for a in job.attachments if a.kind == "image"]}
@@ -243,7 +243,7 @@ async def _escalation_input(graph, cfg: dict, start: dict[str, Any], payload: di
         return {"messages": [msg]}, run_cfg
     return {"messages": [msg], "run_id": run_id, "thread_id": job.thread_id, "channel": job.channel,
             "private": decision.private, "model": model, "force_clarify": False, "no_clarify": True,
-            "task_type": decision.task_type, "needs_web": decision.needs_web, "confirm_task": None, "correction": payload.get("correction"),
+            "task_type": decision.task_type, "needs_web": decision.needs_web, "news": decision.news, "confirm_task": None, "correction": payload.get("correction"),
             "feedback": decision.feedback, "tier": decision.tier,
             "attachments": bool(job.attachments),
             "images": [a.id for a in job.attachments if a.kind == "image"]}, run_cfg

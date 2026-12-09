@@ -255,34 +255,129 @@ async def news_cron(ctx: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------- search
+# Time words that make a question about recent news (owner, 2026-12-09: 今日 昨日 最近 這週 all count).
+_TODAY = re.compile(r"今日|今天|今早|今晨|今晚|最新|剛剛|剛才|即時")
+_YESTERDAY = re.compile(r"昨日|昨天|昨晚")
+_WEEK = re.compile(r"最近|近期|近日|這幾天|這陣子|[這本今]週|[這本今]周|這禮拜|本星期|這星期|一週|一周|七天|7天")
+_DATE = re.compile(r"(?:(\d{4})\s*[年/.-]\s*)?(\d{1,2})\s*[月/.-]\s*(\d{1,2})\s*[日號号]?")
+# Words that say "news" without naming a subject; what is left after them is the subject.
+_FILLER = re.compile(
+    r"新聞|頭條|頭版|要聞|大事|消息|報導|報道|時事|重點|焦點|發生|有什麼|有哪些|什麼|哪些|怎麼樣|怎樣|如何|情況|狀況|"
+    r"整理|告訴我|說說|講講|一下|介紹|看看|請問|請|幫我|關於|有關|的|了|嗎|呢|吧|啊|呀|喔|有|是|跟|和|與|及|"
+    r"[,，.。!！?？:：、~～\s]")
+
+
+def window(text: str, now: datetime | None = None) -> tuple[datetime, datetime] | None:
+    """The time span a question asks about (Taipei days): 今日 → today (at least the last 12 h), 昨日 → yesterday,
+    最近/這週 → the last 7 days, a date (12/7, 12月7日) → that day. None when it names no time."""
+    now = now or datetime.now(TZ)
+    today = now.astimezone(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    if _YESTERDAY.search(text):
+        return today - timedelta(days=1), today
+    if _TODAY.search(text):
+        return min(today, now - timedelta(hours=12)), now
+    if _WEEK.search(text):
+        return now - timedelta(days=7), now
+    if m := _DATE.search(text):
+        try:
+            d = today.replace(year=int(m.group(1) or today.year), month=int(m.group(2)), day=int(m.group(3)))
+        except ValueError:
+            return None
+        if timedelta(0) <= today - d <= timedelta(days=int(cfg().get("retention_days", 7))):
+            return d, d + timedelta(days=1)
+    return None
+
+
+def subject(text: str) -> str:
+    """The question without time words, dates and news fillers: '' for 「今天新聞頭條有什麼」, 股市 for 「今天股市如何」."""
+    for rx in (_DATE, _TODAY, _YESTERDAY, _WEEK, _FILLER):
+        text = rx.sub(" ", text)
+    # Taiwan unless named otherwise (as the search planner assumes): the reranker does not match 股市 with 台股.
+    if not re.search(r"美|日本|日股|日經|韓|港|陸股|中國|A股|歐|英|德|法國|全球|國際", text):
+        text = re.sub(r"股市|股票|股價|大盤|加權指數", "台股", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+# One outlet per publisher: Google News names it, the other feeds by their prefix (ltn_politics → ltn).
+_OUTLET = "CASE WHEN c.feed LIKE 'gnews%%' THEN c.source ELSE split_part(c.feed, '_', 1) END"
+_COLS = """n.id, n.url, n.title, n.summary, n.source, n.published_at, n.cluster_id,
+           (SELECT count(DISTINCT {o}) FROM news_items c WHERE c.cluster_id = n.cluster_id) AS outlets""".format(o=_OUTLET)
+
+
 async def search(query: str, *, topic: str | None = None, days: int | None = None,
                  k: int | None = None) -> list[dict[str, Any]]:
-    """Recent news for a question: vector candidates (only `topic`'s items when given) → reranker → one item per
-    cluster. Each hit: url, title, summary, source, published_at, score, outlets (how many items its cluster has)."""
+    """Recent news for a question. Each hit: url, title, summary, source, published_at, score, outlets (how many
+    publishers reported its event), mode.
+    - topic: that topic's items, newest first, no score floor.
+    - a time word (今日/昨日/最近/這週/a date) and no subject left (「今天頭條」): headlines, the events of that span
+      reported by the most publishers (mode `headlines`, score 1.0).
+    - otherwise the subject (the question without time and news words) by vector candidates → reranker → one item
+      per cluster within the span; when nothing passes `min_score`, items whose title has the subject
+      (mode `keyword`, score `keyword_score`)."""
+    sc = cfg().get("search") or {}
+    k = int(k or sc.get("top_k", 5))
+    span = None if topic else window(query)
+    if span is None:
+        span = (datetime.now(TZ) - timedelta(days=int(days or cfg().get("retention_days", 7))), datetime.now(TZ))
+        timed = False
+    else:
+        timed = True
+    subj = query if topic else (subject(query) or ("" if timed else query))
+    if not subj:
+        return await _headlines(span, int(sc.get("headlines_k", 8)))
+    hits = await _ranked(subj, span, topic, k, 0.0 if topic else float(sc.get("min_score", 0.3)))
+    if not hits and not topic:
+        hits = await _keyword(subj, span, k, float(sc.get("keyword_score", 0.7)))
+    return hits
+
+
+async def _rows(sql: str, args: tuple) -> list[dict[str, Any]]:
+    async with db.get_pool().connection() as conn:
+        cur = await conn.execute(sql, args)
+        return await cur.fetchall()
+
+
+async def _headlines(span: tuple[datetime, datetime], k: int) -> list[dict[str, Any]]:
+    rows = await _rows(
+        f"""SELECT DISTINCT ON (n.cluster_id) {_COLS} FROM news_items n
+            WHERE n.published_at >= %s AND n.published_at < %s ORDER BY n.cluster_id, n.published_at""", span)
+    rows.sort(key=lambda r: (-r["outlets"], -r["published_at"].timestamp()))
+    return [{**r, "score": 1.0, "mode": "headlines"} for r in rows[:k]]
+
+
+async def _keyword(subj: str, span: tuple[datetime, datetime], k: int, score: float) -> list[dict[str, Any]]:
+    words = [w for w in subj.split() if len(w) >= 2][:3]
+    if not words:
+        return []
+    like = " AND ".join(["(n.title ILIKE %s OR n.summary ILIKE %s)"] * len(words))
+    args = [x for w in words for x in (f"%{w}%", f"%{w}%")]
+    rows = await _rows(
+        f"""SELECT DISTINCT ON (n.cluster_id) {_COLS} FROM news_items n
+            WHERE n.published_at >= %s AND n.published_at < %s AND {like}
+            ORDER BY n.cluster_id, n.published_at""", (*span, *args))
+    rows.sort(key=lambda r: (not all(w.lower() in r["title"].lower() for w in words), -r["outlets"],
+                             -r["published_at"].timestamp()))
+    return [{**r, "score": score, "mode": "keyword"} for r in rows[:k]]
+
+
+async def _ranked(subj: str, span: tuple[datetime, datetime], topic: str | None, k: int,
+                  floor: float) -> list[dict[str, Any]]:
     from .rag.embed import embed, rerank
     from .rag.store import vec
 
-    sc = cfg().get("search") or {}
-    days = int(days or cfg().get("retention_days", 7))
-    k = int(k or sc.get("top_k", 5))
-    qv = vec((await embed([query], query=True))[0])
-    where, args = "published_at > now() - make_interval(days => %s)", [days]
+    qv = vec((await embed([subj], query=True))[0])
+    where, args = "n.published_at >= %s AND n.published_at < %s", [*span]
     if topic:
-        where += " AND %s = ANY(topics)"
+        where += " AND %s = ANY(n.topics)"
         args.append(topic)
-    async with db.get_pool().connection() as conn:
-        cur = await conn.execute(
-            f"""SELECT n.id, n.url, n.title, n.summary, n.source, n.published_at, n.cluster_id,
-                       (SELECT count(*) FROM news_items c WHERE c.cluster_id = n.cluster_id) AS outlets
-                FROM news_items n WHERE {where} ORDER BY n.embedding <=> %s::vector LIMIT %s""",
-            (*args, qv, int(sc.get("candidates", 30))))
-        rows = await cur.fetchall()
+    rows = await _rows(f"SELECT {_COLS} FROM news_items n WHERE {where} ORDER BY n.embedding <=> %s::vector LIMIT %s",
+                       (*args, qv, int((cfg().get("search") or {}).get("candidates", 30))))
     if not rows:
         return []
-    scores = await rerank(query, [f"{r['title']}\n{r['summary']}" for r in rows])
+    scores = await rerank(subj, [f"{r['title']}\n{r['summary']}" for r in rows])
     for i, r in enumerate(rows):
         r["score"] = scores[i] if scores else 1.0 - i / len(rows)
-    floor = 0.0 if topic else float(sc.get("min_score", 0.3))
+        r["mode"] = "topic" if topic else "search"
     best: dict[int, dict[str, Any]] = {}
     for r in sorted(rows, key=lambda r: -r["score"]):
         if r["score"] >= floor and r["cluster_id"] not in best:
