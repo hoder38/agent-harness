@@ -253,7 +253,7 @@ async def test_sticker_keywords_edit_and_unsend(redis, bot):
     assert "Alice 收回了" in unsent and "[貼圖] Happy, OK, Yes" in unsent and "改過了" not in unsent
     # The recalled picture rides on the reply (never a push) through a random link that serves only it.
     pics = bot.replies[0][1][1:]
-    assert "(附圖 1)" in unsent and len(pics) == 1 and pics[0]["type"] == "image"
+    assert unsent.endswith("Alice 收回了 16:00 的圖片 (附圖 1)") and "OCR" not in unsent and len(pics) == 1 and pics[0]["type"] == "image"
     assert len(bot.replies[1][1]) == 1   # edits only: no pictures
     token = pics[0]["originalContentUrl"].rsplit("/", 1)[1].removesuffix(".jpg")
     assert pics[0]["originalContentUrl"].startswith("https://") and pics[0]["previewImageUrl"].endswith("?p=1")

@@ -515,17 +515,17 @@ async def changes_report(r, cid: str, sid: str, q: str, limit: int = 10) -> tupl
     if not (unsent or edited) or not _REPORT_ASK.search(q):
         return None
     es = [e for e in await entries(r, cid, sid) if e["type"] != "bot"]
-    lines: list[tuple[float, str, dict | None]] = []
+    lines: list[tuple[float, str, dict | None, str]] = []
     for e in es:
         who = e.get("name") or "成員"
         if unsent and e.get("unsent_ts"):
             pic = e if e["type"] == "image" and e.get("file") and Path(e["file"]).is_file() else None
-            lines.append((e["unsent_ts"], f"[{_hhmm(e['unsent_ts'])}] {who} 收回了 {_hhmm(e['ts'])} 的訊息:{_plain(e)}",
-                          pic))
+            head = f"[{_hhmm(e['unsent_ts'])}] {who} 收回了 {_hhmm(e['ts'])} 的"
+            lines.append((e["unsent_ts"], f"{head}訊息:{_plain(e)}", pic, f"{head}圖片"))
         if edited and e.get("edits"):
             new = " → ".join(f"「{x['text']}」" for x in e["edits"])
             lines.append((e["edits"][-1]["ts"], f"[{_hhmm(e['edits'][-1]['ts'])}] {who} 把 {_hhmm(e['ts'])} 的"
-                                                f"「{e.get('text') or ''}」改成 {new}", None))
+                                                f"「{e.get('text') or ''}」改成 {new}", None, ""))
     what = "收回或編輯的訊息" if unsent and edited else "收回的訊息" if unsent else "編輯過的訊息"
     if not lines:
         return f"目前的對話紀錄裡沒有{what}。", []
@@ -536,7 +536,7 @@ async def changes_report(r, cid: str, sid: str, q: str, limit: int = 10) -> tupl
     for x in shown:
         if id(x) in pics:
             images.append(await _image_link(r, cid, sid, x[2]))
-            out.append(f"{x[1]} (附圖 {len(images)})")
+            out.append(f"{x[3]} (附圖 {len(images)})")   # the picture itself: no OCR/caption text
         else:
             out.append(x[1])
     return f"{what}:\n" + "\n".join(out), images
