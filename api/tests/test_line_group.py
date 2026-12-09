@@ -697,3 +697,78 @@ def test_persona_schedule_varies_by_day_and_reaches_prompt():
     assert days[0] == lg.persona_schedule(date(2026, 12, 1))
     assert len(set(days)) >= 10
     assert lg.system_prompt().count("上午") == 3
+
+
+@pytest.fixture
+def remind(bot, monkeypatch):
+    import time as _time
+    from datetime import datetime
+
+    from app import group_remind
+
+    class Resp:
+        def __init__(self, data):
+            self.status_code, self._d = 200, data
+
+        def json(self):
+            return self._d
+
+    quota = {"value": 200, "used": 0}
+
+    async def get(path):
+        if path.endswith("/members/count"):
+            return Resp({"count": 12})
+        if path.endswith("/quota"):
+            return Resp({"type": "limited", "value": quota["value"]})
+        return Resp({"totalUsage": quota["used"]})
+
+    pushed = []
+
+    async def post(path, payload):
+        pushed.append((path, payload))
+        return {"sentMessages": [{"id": "P1"}]}
+
+    monkeypatch.setattr(group_remind.line, "_get", get)
+    monkeypatch.setattr(group_remind.line, "_post", post)
+    when = datetime.fromtimestamp(_time.time() + 2 * 86400, lg.TZ).replace(second=0, microsecond=0)
+    bot.llm.tasks["remind_parse"] = json.dumps({"reminder": True, "when": f"{when:%Y-%m-%d %H:%M}", "text": "繳房租"})
+    bot.quota, bot.pushed, bot.when, bot.gr = quota, pushed, when, group_remind
+    return bot
+
+
+async def test_reminder_is_set_listed_and_cancelled_with_replies_only(redis, remind):
+    await remind.send(ev(1, "!後天提醒大家繳房租"))
+    await remind.send(ev(2, "!提醒列表", ts=T0 + 1))
+    await remind.send(ev(3, "!取消提醒 1", ts=T0 + 2))
+    await remind.send(ev(4, "!提醒列表", ts=T0 + 3))
+    texts = [msgs[0]["text"] for _, msgs in remind.replies]
+    stamp = f"{remind.when:%m/%d}"
+    assert stamp in texts[0] and "繳房租" in texts[0]
+    assert "1." in texts[1] and stamp in texts[1]
+    assert "已取消" in texts[2] and "沒有待發" in texts[3]
+    assert remind.pushed == [] and "compose" not in remind.llm.calls()
+
+
+async def test_reminder_is_refused_when_the_push_quota_cannot_cover_it(redis, remind):
+    remind.quota["used"] = 190
+    await remind.send(ev(1, "!後天提醒大家繳房租"))
+    assert "額度不夠" in remind.replies[0][1][0]["text"]
+    assert await remind.gr.pending(redis, GID) == []
+
+
+async def test_due_reminder_is_pushed_once_with_an_all_mention(redis, remind):
+    await remind.send(ev(1, "!後天提醒大家繳房租"))
+    await remind.send(ev(2, "!下週提醒大家開會", ts=T0 + 1))
+    first = (await remind.gr.pending(redis, GID))[0]
+    await redis.zadd(remind.gr.DUE, {first["id"]: 1})
+    assert await remind.gr.remind_cron({}) == 1 and await remind.gr.remind_cron({}) == 0
+    (path, payload), = remind.pushed
+    m = payload["messages"][0]
+    assert path == "/v2/bot/message/push" and payload["to"] == GID
+    assert m["text"].startswith("{all} ") and m["substitution"]["all"]["mentionee"] == {"type": "all"}
+    assert len(await remind.gr.pending(redis, GID)) == 1
+
+
+async def test_question_mentioning_reminders_without_a_time_is_answered_normally(redis, bot):
+    await bot.send(ev(1, "!提醒我一下牛肉麵多少錢"))
+    assert "compose" in bot.llm.calls() and "remind_parse" in bot.llm.calls()

@@ -300,7 +300,20 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   Brave query, Dcard returned 403, and the answer was made up from other topics and the bot's own earlier reply.
 - **Reply.** Reply token only, never push or Telegram. textV2 with `{asker}` @mentioning the asker (when LINE gives
   the userId) and `quoteToken` of the cue. Past `deadline_s` (35 s) a short "too slow" reply; errors give a short
-  apology. Logs are content-free (chat id suffix, model, error type).
+  apology. Logs are content-free (chat id suffix, model, error type). The one exception is reminders (below).
+- **Reminders (owner, 2026-12-09; `app/group_remind.py`).** Any member sets a one-off reminder with a cue
+  (「!明天早上9點提醒大家繳房租」). Cues containing 提醒/通知/叫大家/告訴大家 go to `remind_parse` first: the group's
+  model (`pick_model`, no thinking, temperature 0) gets the Taipei time and returns `{reminder, when, text}`;
+  `{reminder: false}` (no time, a question about something else) falls through to the normal answer. Live check on
+  the local 9B: 明天早上9點, 下週五晚上八點半, 30分鐘後, 12/25 (09:00 default) and 中午 parsed right; 「提醒我一下牛肉麵
+  多少錢」 and 「今天有什麼提醒嗎」 are not reminders. 「!提醒列表」 lists the group's pending ones and 「!取消提醒 N」 /
+  「!取消提醒 全部」 cancels; all of these are reply-token answers. Up to 60 days ahead. Stored in Redis (`lg:remind:due`
+  zset by due time, `lg:remind:items` hash). `remind_cron` (agent-scheduler, second 2 of every minute) claims due
+  ones with ZREM (never sent twice) and **pushes** a textV2 `{all} ⏰ 提醒:…` (mentionee `all`) and logs it in the
+  timeline as a bot line. LINE counts a group push once per member (12 in the current group) against the monthly
+  quota (200 on the free plan); no cap of our own (owner: until the quota is used up), but a reminder is refused at
+  set time when the quota left (`/v2/bot/message/quota` minus `/consumption`) minus the members of every pending
+  reminder cannot cover it.
 
 ### 4a. nodeReact → agent-api authentication
 - nodeReact (Express) adds `GET /api/agent-token`: for a logged-in owner session, returns a JWT

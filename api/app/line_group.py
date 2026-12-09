@@ -867,7 +867,13 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
     if not reply_token:
         return
     r = state.get_redis()
-    text = await compose(cid, sid, cue)
+    from . import group_remind
+    try:
+        text = await group_remind.handle(r, cid, stype, cue)
+    except Exception as err:
+        log.warning("LINE group reminder failed: %s", type(err).__name__)
+        text = None
+    text = text or await compose(cid, sid, cue)
     msgs = line.mention_messages(text, cue.get("uid"), quote_token)
     try:
         sent = await line.reply_messages(reply_token, msgs)
