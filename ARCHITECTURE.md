@@ -168,6 +168,11 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   `max_history_tokens` (12k, chars / 1.3, counted without those links), with their picture; only the newest `max_images` pictures stay on disk.
 - **Edits and unsends (owner decision 2026-12-02).** LINE `messageEdited` and `unsend` leave the stored history as
   it was (the original text, picture or voice stays); an edit that newly adds the `!` cue is still answered once.
+  Since 2026-12-09 (owner) they are also recorded on the entry: `edits` (the last 5 new texts with time) and
+  `unsent_ts`; the timeline renders 「(已編輯為「…」)」 / 「(已收回)」. A cue asking about them (收回/回收/撤回/收掉 or
+  編輯/改過/修改過/改了, plus 訊息/什麼/誰/哪些/內容/紀錄/顯示/列出/看) is answered by `changes_report` without a
+  model: the session's unsent messages (who, when, original content, pictures/voice as their text) and/or edits
+  (original → each new text), newest last, at most 10. Only what happened in the current session is known.
 - **Preprocessing.** Pictures and voice are downloaded to `/files/line-group/<chat>/<sid>/<msg id>` and read by
   the media-worker function `extract_file(path, kind)` (no attachments row, nothing cached; the path must stay under
   `line-group/`): the same OCR/caption and Whisper as §5.

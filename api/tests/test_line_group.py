@@ -236,13 +236,23 @@ async def test_sticker_keywords_edit_and_unsend(redis, bot):
     await bot.send(ev(2, "改過了", etype="messageEdited", ts=T0 + 5))
     await bot.send(ev(3, mtype="image"))
     sid, es = await _timeline(redis)
-    assert [lg.render(e).split(": ", 1)[1] for e in es[:2]] == ["[貼圖] Happy, OK, Yes", "原本"]
+    assert [lg.render(e).split(": ", 1)[1] for e in es[:2]] == ["[貼圖] Happy, OK, Yes", "原本 (已編輯為「改過了」)"]
     unsend = {"type": "unsend", "webhookEventId": "U3", "timestamp": int(T0 * 1000) + 9,
-              "source": {"type": "group", "groupId": GID, "userId": "Ualice"}, "unsend": {"messageId": "3"}}
+              "source": {"type": "group", "groupId": GID, "userId": "Ualice"}, "unsend": {"messageId": "1"}}
     await bot.send(unsend)
     _, es = await _timeline(redis)
     assert [e["id"] for e in es] == ["1", "2", "3"]
+    assert lg.render(es[0]).endswith("(已收回)")
     assert bot.replies == []
+
+    await bot.send(ev(4, "!剛剛誰收回了什麼", uid="Ubob", ts=T0 + 20))
+    await bot.send(ev(5, "!有人編輯過訊息嗎", uid="Ubob", ts=T0 + 21))
+    await bot.send(ev(6, "!顯示收回跟編輯的訊息", uid="Ubob", ts=T0 + 22))
+    unsent, edited, both = (msgs[0]["text"] for _, msgs in bot.replies)
+    assert "Alice 收回了" in unsent and "[貼圖] Happy, OK, Yes" in unsent and "改過了" not in unsent
+    assert "Alice 把" in edited and "「原本」改成 「改過了」" in edited and "收回" not in edited.split(":", 1)[1]
+    assert "Happy" in both and "改過了" in both
+    assert "compose" not in bot.llm.calls()
 
 
 async def test_edit_that_adds_the_bang_is_answered_once(redis, bot):
@@ -251,7 +261,7 @@ async def test_edit_that_adds_the_bang_is_answered_once(redis, bot):
     await bot.send(ev(1, "!天氣如何?", etype="messageEdited", ts=T0 + 2))
     assert [t for t, _ in bot.replies] == ["R1"]
     _, es = await _timeline(redis)
-    assert es[0]["text"] == "天氣如何" and not es[0].get("edited")
+    assert es[0]["text"] == "天氣如何" and es[0]["edits"][-1]["text"] == "!天氣如何?"
 
 
 async def test_groups_without_the_owner_are_left(redis, bot, monkeypatch):

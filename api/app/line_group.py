@@ -10,7 +10,8 @@
   nothing of the group is kept beyond the session. Logs are content-free.
 - Session per group in Redis: a timeline of texts, sticker keywords, picture text (OCR + caption) and voice
   transcripts, preprocessed by the media-worker as they arrive, trimmed oldest-first by token count. Edits and
-  unsends leave the stored history as it was (an edit that adds the ! cue is still answered once). The session resets after `idle_reset_s` idle once `min_reset_interval_s` has
+  unsends keep the original, marked with the new text / as unsent, and are listed when asked (an edit that adds
+  the ! cue is still answered once). The session resets after `idle_reset_s` idle once `min_reset_interval_s` has
   passed since the last reset; raw pictures are deleted with their entry or the session.
 """
 import asyncio
@@ -232,8 +233,12 @@ def render(e: dict[str, Any], links: bool = False) -> str:
         text = f"[{label}] {text}" if status == "ok" else f"[{label}{'讀取中' if status == 'pending' else '無法讀取'}]"
     elif e["type"] == "sticker":
         text = f"[貼圖] {text}"
-    if e.get("edited"):
+    if e.get("edits"):
+        text += f" (已編輯為「{e['edits'][-1]['text']}」)"
+    elif e.get("edited"):
         text += " (已編輯)"
+    if e.get("unsent_ts"):
+        text += " (已收回)"
     return f"[{_hhmm(e['ts'])}] {who}: {text}"
 
 
@@ -395,8 +400,9 @@ async def _handle(ev: dict[str, Any], arq: Any) -> None:
     if not await state.dedupe(r, f"lg:{ev.get('webhookEventId') or (ev.get('message') or {}).get('id')}"):
         return
     now = (ev.get("timestamp") or time.time() * 1000) / 1000
-    if etype == "unsend":
-        return   # owner decision 2026-12-02: the history keeps unsent messages as they were
+    if etype == "unsend":   # owner decision 2026-12-02: the history keeps unsent messages as they were, marked (12-09)
+        await _unsent(r, cid, str((ev.get("unsend") or {}).get("messageId") or ""), now)
+        return
     if etype == "messageEdited":
         await _edited(r, ev, stype, cid)
         return
@@ -445,11 +451,54 @@ async def _edited(r, ev: dict[str, Any], stype: str, cid: str) -> None:
     e = await get_entry(r, cid, sid, str(msg.get("id")))
     if e is None:
         return
+    now = (ev.get("timestamp") or time.time() * 1000) / 1000
+    e["edits"] = [*(e.get("edits") or []), {"text": msg.get("text", ""), "ts": now}][-5:]
+    await put_entry(r, cid, sid, e, new=False)
     if not is_cue(msg) or e.get("answered"):
         return   # the stored text stays as first sent
     e.update(answered=True, q=question(msg))
     await put_entry(r, cid, sid, e, new=False)
     _spawn(answer(cid, sid, e, ev.get("replyToken"), msg.get("quoteToken"), stype))
+
+
+async def _unsent(r, cid: str, mid: str, now: float) -> None:
+    sid = await r.hget(_meta_key(cid), "sid")
+    if sid and mid and (e := await get_entry(r, cid, sid, mid)) is not None:
+        e["unsent_ts"] = now
+        await put_entry(r, cid, sid, e, new=False)
+
+
+# Asking for unsent / edited messages (owner, 2026-12-09) gets a plain list from the timeline, not a model answer.
+_UNSENT_WORDS = re.compile(r"收回|回收|撤回|收掉")
+_EDIT_WORDS = re.compile(r"編輯|改過|修改過|改了")
+_REPORT_ASK = re.compile(r"訊息|什麼|啥|誰|哪些|哪個|內容|紀錄|記錄|顯示|列出|看")
+
+
+def _plain(e: dict[str, Any]) -> str:
+    return render({**e, "edited": False, "edits": None, "unsent_ts": None}).split(": ", 1)[1]
+
+
+async def changes_report(r, cid: str, sid: str, q: str, limit: int = 10) -> str | None:
+    """The answer to 「誰收回了什麼」/「剛剛編輯了哪些訊息」: unsent and edited messages of this session, newest last;
+    None when the question is not about them."""
+    unsent, edited = bool(_UNSENT_WORDS.search(q)), bool(_EDIT_WORDS.search(q))
+    if not (unsent or edited) or not _REPORT_ASK.search(q):
+        return None
+    es = [e for e in await entries(r, cid, sid) if e["type"] != "bot"]
+    lines = []
+    for e in es:
+        who = e.get("name") or "成員"
+        if unsent and e.get("unsent_ts"):
+            lines.append((e["unsent_ts"], f"[{_hhmm(e['unsent_ts'])}] {who} 收回了 {_hhmm(e['ts'])} 的訊息:{_plain(e)}"))
+        if edited and e.get("edits"):
+            new = " → ".join(f"「{x['text']}」" for x in e["edits"])
+            lines.append((e["edits"][-1]["ts"], f"[{_hhmm(e['edits'][-1]['ts'])}] {who} 把 {_hhmm(e['ts'])} 的"
+                                                f"「{e.get('text') or ''}」改成 {new}"))
+    what = "收回或編輯的訊息" if unsent and edited else "收回的訊息" if unsent else "編輯過的訊息"
+    if not lines:
+        return f"目前的對話紀錄裡沒有{what}。"
+    lines.sort()
+    return f"{what}:\n" + "\n".join(t for _, t in lines[-limit:])
 
 
 async def _download(cid: str, sid: str, mid: str) -> Path:
@@ -869,7 +918,7 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
     r = state.get_redis()
     from . import group_remind
     try:
-        text = await group_remind.handle(r, cid, stype, cue)
+        text = await changes_report(r, cid, sid, cue.get("q") or "") or await group_remind.handle(r, cid, stype, cue)
     except Exception as err:
         log.warning("LINE group reminder failed: %s", type(err).__name__)
         text = None
