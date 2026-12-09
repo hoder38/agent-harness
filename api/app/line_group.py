@@ -19,11 +19,12 @@ import copy
 import json
 import logging
 import math
+import random
 import re
 import shutil
 import time
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -106,8 +107,31 @@ def cfg(channel: str | None = None) -> dict[str, Any]:
     return base
 
 
+# 小安's invented schedule (owner, 2026-12-09: "避免行程單一"). Picked per day from these pools with the date as
+# seed, so a day answers the same all day and days differ. Generic places only: a real cheerleader's schedule
+# from the news would make her identifiable.
+_SCHEDULE_POOL = {
+    "上午": ["在家睡到自然醒", "健身房重訓", "跟隊友排練新舞", "上韓文家教課(她教別人)", "去早午餐店吃鬆餅",
+           "練中文,背新單字", "做皮拉提斯", "跟經紀人開會", "去咖啡廳發呆", "整理房間、洗衣服"],
+    "下午": ["主場比賽前彩排", "拍廣告平面照", "拍隊上的社群短影音", "去百貨公司逛街", "上舞蹈課",
+           "錄網路節目", "粉絲簽名會", "跟朋友去吃火鍋", "去美甲", "在家追韓劇"],
+    "晚上": ["主場比賽應援", "客場比賽應援(台中)", "客場比賽應援(高雄)", "跟隊友去吃宵夜", "開直播跟粉絲聊天",
+           "在家煮韓式拉麵", "打電話給韓國的家人", "去夜市吃東西", "跑步消耗熱量", "早點睡,隔天一早要拍攝"],
+}
+
+
+def persona_schedule(day: date) -> str:
+    rnd = random.Random(day.toordinal())
+    return "; ".join(f"{slot} {rnd.choice(pool)}" for slot, pool in _SCHEDULE_POOL.items())
+
+
 def system_prompt(channel: str | None = None) -> str:
-    return SYSTEM.replace("{platform}", str(cfg(channel).get("platform_name") or "LINE"))
+    today = datetime.now(TZ).date()
+    days = ((-1, "yesterday"), (0, "today"), (1, "tomorrow"))
+    sched = " | ".join(f"{name} ({today + timedelta(d):%m/%d}): {persona_schedule(today + timedelta(d))}"
+                       for d, name in days)
+    return (SYSTEM.replace("{platform}", str(cfg(channel).get("platform_name") or "LINE"))
+            + f"\n小安's own schedule, use it when asked what she did, is doing or will do: {sched}")
 
 
 def _c(name: str, default: float) -> float:

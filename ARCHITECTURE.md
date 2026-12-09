@@ -1068,7 +1068,10 @@ whatever a search engine returns. SearXNG was rejected as the source: with only 
     the persona on her were declined: a real, living person must not be impersonated, least of all by a persona
     that accepts adult requests. Instead (owner, 2026-12-09) 小安 became a fictional Korean cheerleader working in
     Taiwan: invented team, colleagues, past and schedule, told never to use a real team, real person or news about
-    real cheerleaders as her own life.
+    real cheerleaders as her own life. Her schedule is also invented (`line_group.persona_schedule`): morning,
+    afternoon and evening picked from fixed pools of generic activities with the Taipei date as seed (same all day,
+    different across days); `system_prompt` adds yesterday, today and tomorrow. Using the topic person's real
+    schedule from the news was declined for the same reason.
 
 ## 11. GPU governor
 

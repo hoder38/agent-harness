@@ -689,3 +689,11 @@ async def test_members_only_keeps_newest_own_replies_and_quoted(monkeypatch):
     assert all(f"訊息{i} " in log for i in (6, 8, 10, 1, 3, 11))   # newest 3 replies + members
     assert "訊息4 " not in log and "訊息0 " not in log             # older replies gone
     assert log.count("訊息2 ") == 2                                 # the quoted one: in the log and as the quote
+
+
+def test_persona_schedule_varies_by_day_and_reaches_prompt():
+    from datetime import date
+    days = [lg.persona_schedule(date(2026, 12, d)) for d in range(1, 15)]
+    assert days[0] == lg.persona_schedule(date(2026, 12, 1))
+    assert len(set(days)) >= 10
+    assert lg.system_prompt().count("上午") == 3
