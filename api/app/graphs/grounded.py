@@ -303,10 +303,10 @@ class NextStepFilter:
         return text
 
 LABELS = {
-    "en": {"assumptions": "Assumptions:", "unverified": "⚠️ Unverified:", "sources": "Sources:", "links": "Search results:", "fetched": "fetched",
+    "en": {"assumptions": "Assumptions:", "unverified": "⚠️ Unverified:", "sources": "Sources:", "links": "Search results:", "news": "News list:", "fetched": "fetched",
            "mark": "(unverified)", "reason": "reason", "per_page": "per page fetched on {date}",
            "exhausted": "⚠️ Verification limit reached ({why}); some content is unverified."},
-    "zh": {"assumptions": "假設：", "unverified": "⚠️ 未驗證：", "sources": "來源：", "links": "搜尋結果：", "fetched": "擷取於",
+    "zh": {"assumptions": "假設：", "unverified": "⚠️ 未驗證：", "sources": "來源：", "links": "搜尋結果：", "news": "新聞庫：", "fetched": "擷取於",
            "mark": "（未驗證）", "reason": "原因", "per_page": "依 {date} 擷取的頁面",
            "exhausted": "⚠️ 已達查證上限（{why}），部分內容未經查證。"},
 }
@@ -464,6 +464,7 @@ def build_grounded_graph(
     news_skip_score = float(news_s.get("skip_web_score", 0.7))
     news_skip_min = int(news_s.get("skip_web_min", 2))
     news_jev_min = float(news_s.get("jev_min", 0.5))
+    news_links = int(news_s.get("links", 5))
     news_topics = news_cfg.get("topics") or []
     news_days = int(news_cfg.get("retention_days", 7))
     kb_skip = set(rag_cfg.get("skip_task_types") or ["chitchat"])
@@ -1461,7 +1462,8 @@ def build_grounded_graph(
                         "title": h.get("title", ""), "tier": auth.T2, "tier_reason": "news list",
                         "fetched_at": today, "published_at": when[:10],
                         "excerpt": f"{h.get('source', '')} {when}{many}\n{h.get('title', '')}\n{h.get('summary', '')}"[:cite_chars],
-                        "text_sha256": "", "for_claims": [], "verified": False, "score": h.get("score")}
+                        "text_sha256": "", "for_claims": [], "verified": False, "score": h.get("score"),
+                        "news_when": f"{h.get('source', '')} {when}".strip()}
         return out
 
     def topic_of(question: str) -> str | None:
@@ -1697,6 +1699,14 @@ def build_grounded_graph(
         if lines:
             parts.append(L["sources"] + "\n" + "\n".join(lines))
         shown = {s["sources"][sid][k] for sid in cited.values() for k in ("url", "final_url") if k in s["sources"][sid]}
+        # News-list items the answer used, listed like search results (owner, 2026-12-09); cited ones are above.
+        news_lines = [so for so in (s.get("sources") or {}).values()
+                      if so.get("tier_reason") == "news list" and so["url"] not in shown][:news_links]
+        if news_lines:
+            parts.append(L["news"] + "\n" + "\n".join(
+                f"• {short(so.get('title') or so['domain'])} — {so['url']} ({so.get('news_when') or so.get('published_at')})"
+                for so in news_lines))
+            shown |= {so["url"] for so in news_lines}
         links = [ln for ln in s.get("web_links") or [] if ln["url"] not in shown]
         if links:
             parts.append(L["links"] + "\n" + "\n".join(

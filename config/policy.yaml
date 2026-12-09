@@ -510,6 +510,7 @@ news:                        # §10e: app/news.py; RSS polled by agent-scheduler
     candidates: 30           # vector candidates before the reranker
     top_k: 5                 # news sources added to a turn (one per cluster)
     min_score: 0.3           # reranker floor for general news (topic questions keep every topic hit)
+    links: 5                 # news items listed under 新聞庫： after the answer (title — url (outlet time)), like 搜尋結果：
     jev_min: 0.5             # Jev `news` score at or above this: the news list is read before the search plan
                              # (news 0.66-0.98, other questions 0.02-0.11 on 20 group questions, 2026-12-09)
     freshness: [pd, pw]      # no Jev score (other routers): a plan with this freshness or a time word in the question

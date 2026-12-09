@@ -191,7 +191,7 @@ def _hhmm(ts: float) -> str:
     return datetime.fromtimestamp(ts, TZ).strftime("%H:%M")
 
 
-_LINK_HEAD = re.compile(r"^(?:搜尋結果：|來源：|Search results:|Sources:)$", re.M)
+_LINK_HEAD = re.compile(r"^(?:搜尋結果：|來源：|新聞庫：|Search results:|Sources:|News list:)$", re.M)
 _LINK_LINE = re.compile(r"^(?:•|\[\d+\]) .* — https?://\S+.*$\n?", re.M)   # a chunk split mid-list
 
 

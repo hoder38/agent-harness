@@ -1094,6 +1094,10 @@ whatever a search engine returns. SearXNG was rejected as the source: with only 
     Below `jev_min` the news list is not read.
   - Without a Jev score (Qwen, cloud or rules router: `news` is None) the graph reads it after planning when a
     query has freshness `pd`/`pw` or the question has a time word (`news.window`).
+  - **Links** (owner, 2026-12-09): with `grounding.citations` off answers carry no `[n]` sources, so the news items
+    a turn used are listed after the answer under 「新聞庫：」 (`• title — url (outlet Taipei time)`, at most
+    `news.search.links` 5, in search order), ahead of 「搜尋結果：」 which then skips the same URLs. The group
+    timeline strips this block like the search links.
   - Each lookup logs, without content, `news list: N hits, M strong, mode headlines|search|keyword, jev, freshness,
     web skipped|searched` (the first day had no record of whether the news list was used).
   - **Topics** (`news.topics`, e.g. 安芝儇 with the aliases 安芝環, 안지현, An Ji-hyun): items are tagged at ingest

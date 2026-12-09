@@ -662,6 +662,7 @@ async def test_a_news_topic_is_answered_from_the_news_list_only(news_graph):
     assert "安芝儇" in sysmsg.content and "third person" in sysmsg.content
     assert "新聞1" in q.content and "3 則同事件報導" in q.content and "2026-12-08 12:00" in q.content
     assert [so["url"] for so in out["sources"].values()] == ["https://news.ltn.com.tw/1"]
+    assert out["answer"]["text"].endswith("新聞庫：\n• 新聞1 — https://news.ltn.com.tw/1 (ltn_sports 2026-12-08 12:00)")
 
 
 async def test_a_topic_with_no_news_still_never_searches_the_web(news_graph):
@@ -682,6 +683,8 @@ async def test_recent_news_questions_skip_the_web_only_with_enough_strong_hits(n
     assert web.searches == ["颱風 新聞"]
     assert [so["url"] for so in out["sources"].values()] == [
         "https://news.ltn.com.tw/1", "https://news.ltn.com.tw/2", "https://www.cwa.gov.tw/x"]
+    text = out["answer"]["text"]   # news links first, then the search results without repeats
+    assert text.index("新聞庫：") < text.index("搜尋結果：") and text.count("https://news.ltn.com.tw/1") == 1
     g, _, web, calls = news_graph({"plan_search": {"queries": [{"query": "openai pricing"}]}, "compose": "x"},
                                   [_news_hit(1, 0.9)])
     await run(g, inp("OpenAI API 多少錢"))

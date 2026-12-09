@@ -676,6 +676,9 @@ def test_drop_repeats_removes_a_looped_answer_but_keeps_short_lines_and_links():
     assert lg.drop_repeats("好。好。今天很熱。") == "好。好。今天很熱。"
     tail = "搜尋結果：\n• T — https://x.tw"
     assert lg.drop_repeats(f"{story}{story}\n\n{tail}") == f"{story}\n\n{tail}"
+    news_tail = "新聞庫：\n• 新聞 — https://news.ltn.com.tw/1 (ltn_sports 2026-12-09 12:00)"
+    assert lg.drop_repeats(f"{story}{story}\n\n{news_tail}") == f"{story}\n\n{news_tail}"
+    assert lg.strip_links(f"答案\n\n{news_tail}\n\n{tail}") == "答案"
 
 
 def test_group_policy_has_no_next_steps():
