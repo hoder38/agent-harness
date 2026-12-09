@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from app import news
 
 NOW = datetime(2026, 12, 9, 3, 0, tzinfo=timezone.utc)
+SEARCH = news.search   # conftest's autouse no_news replaces it
 
 RSS = """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>
 <item><title>樂天女孩安芝儇 週末應援 - 自由時報</title><source url="https://ltn.com.tw">自由時報</source>
@@ -64,3 +65,29 @@ def test_subject_drops_time_and_filler_words():
     assert news.subject("今天股市如何") == "台股"
     assert news.subject("韓國股市最近怎樣") == "韓國股市"
     assert news.subject("今天韓國有發生什麼大事嗎") == "韓國"
+    assert news.subject("黃國昌發生什麼事") == "黃國昌" and news.subject("王偉忠怎麼了") == "王偉忠"
+    assert news.subject("周杰倫最近在幹嘛") == "周杰倫"
+    assert news.subject("台積電股價") == "台積電股價"   # a company, not the market
+
+
+async def test_weak_ranked_hits_get_keyword_matches(monkeypatch):
+    def hit(c, score, mode):
+        return {"cluster_id": c, "score": score, "mode": mode, "title": str(c)}
+
+    async def ranked(subj, span, topic, k, floor):
+        return [hit(1, 0.89, "search"), hit(2, 0.4, "search")]
+
+    async def keyword(subj, span, k, score, summary_score):
+        assert subj == "黃國昌"
+        return [hit(1, score, "keyword"), hit(3, score, "keyword"), hit(4, summary_score, "keyword")]
+
+    monkeypatch.setattr(news, "_ranked", ranked)
+    monkeypatch.setattr(news, "_keyword", keyword)
+    hits = await SEARCH("黃國昌發生什麼事")
+    assert [(h["cluster_id"], h["score"]) for h in hits] == [(1, 0.89), (3, 0.7), (4, 0.5), (2, 0.4)]
+
+    async def strong(subj, span, topic, k, floor):
+        return [hit(1, 0.9, "search"), hit(2, 0.8, "search")]
+
+    monkeypatch.setattr(news, "_ranked", strong)
+    assert [h["cluster_id"] for h in await SEARCH("今天股市如何")] == [1, 2]   # enough: no keyword query

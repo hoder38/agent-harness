@@ -516,7 +516,9 @@ news:                        # §10e: app/news.py; RSS polled by agent-scheduler
     freshness: [pd, pw]      # no Jev score (other routers): a plan with this freshness or a time word in the question
                              # (今日/昨日/最近/這週/a date, news.window) reads the news list after planning
     headlines_k: 8           # 「今天頭條」(time word, no subject): the span's events reported by the most publishers
-    keyword_score: 0.7       # subject in the title when the reranker passes nothing (「今天韓國大事」→ 韓國)
+    keyword_score: 0.7       # subject in the title, added when the reranker has < skip_web_min strong hits
+                             # (「今天韓國大事」→ 韓國, 「黃國昌發生什麼事」→ 黃國昌)
+    keyword_summary_score: 0.5   # subject only in the summary (named in passing): kept, but not enough to skip the web
     skip_web_score: 0.7      # this many hits ≥ this score answer the turn without a web search
     skip_web_min: 2
   topics:                    # tagged at ingest by alias match; questions naming one use only the news list

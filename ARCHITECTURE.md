@@ -1076,13 +1076,17 @@ whatever a search engine returns. SearXNG was rejected as the source: with only 
   - `news.window`: time words set the span in Taipei days. 今日/今天/最新/剛剛 → today (at least the last 12 h),
     昨日/昨天 → yesterday, 最近/近期/這週/本週/這禮拜/7天 → the last 7 days, a date (12/7, 12月7日) → that day if it
     is inside the retention. Without one, the whole retention.
-  - `news.subject`: the question without time words, dates and fillers (新聞, 頭條, 大事, 有什麼, 嗎 …). 股市/股票/
-    大盤/加權指數 become 台股 unless another market or country is named (美, 日本, 韓, 港, A股 …).
+  - `news.subject`: the question without time words, dates and fillers (新聞, 頭條, 大事, 有什麼, 什麼事, 怎麼了,
+    近況, 在幹嘛, 嗎 …), so 「黃國昌發生什麼事」 → 黃國昌. A subject that is only 股市/股票/股價/大盤/加權指數 becomes
+    台股 (「台積電股價」 stays as it is).
   - **Headlines** (no subject left, e.g. 「今天新聞頭條有什麼」): the span's clusters ranked by how many outlets
     reported them (Google News items count per source, the others per feed prefix), `headlines_k` (8), score 1.0.
   - **Ranked**: vector candidates from the span, then the reranker, then one item per cluster above `min_score`.
-    With no hit, a **keyword** fallback: title or summary containing the subject (title matches first, then
-    outlets, then time), score `keyword_score` (0.7).
+    With fewer than `skip_web_min` hits ≥ `skip_web_score` (the web would be searched), **keyword** matches are
+    merged in by score: the subject in the title scores `keyword_score` (0.7), only in the summary
+    `keyword_summary_score` (0.5, named in passing). Questions about a person (「黃國昌發生什麼事」) rerank their
+    news low; with this, a person in two or more of the week's stories skips the web, one with a single story
+    still gets a web search.
   - A topic search (below) has no score floor and is newest first. The source excerpt carries the outlet, the
     Taipei time and how many outlets reported the event.
 - **Grounded graph** (`cite_research`, web chat and groups; groups keep it because `group_policy` leaves `news` on):

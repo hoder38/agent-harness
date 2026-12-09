@@ -262,7 +262,8 @@ _WEEK = re.compile(r"最近|近期|近日|這幾天|這陣子|[這本今]週|[�
 _DATE = re.compile(r"(?:(\d{4})\s*[年/.-]\s*)?(\d{1,2})\s*[月/.-]\s*(\d{1,2})\s*[日號号]?")
 # Words that say "news" without naming a subject; what is left after them is the subject.
 _FILLER = re.compile(
-    r"新聞|頭條|頭版|要聞|大事|消息|報導|報道|時事|重點|焦點|發生|有什麼|有哪些|什麼|哪些|怎麼樣|怎樣|如何|情況|狀況|"
+    r"新聞|頭條|頭版|要聞|大事|消息|報導|報道|時事|重點|焦點|發生|什麼事|有什麼|有哪些|什麼|哪些|怎麼樣|怎麼了|怎麼回事|"
+    r"怎麼|怎樣|如何|情況|狀況|事情|事件|近況|動態|現在|目前|在幹嘛|在做|"
     r"整理|告訴我|說說|講講|一下|介紹|看看|請問|請|幫我|關於|有關|的|了|嗎|呢|吧|啊|呀|喔|有|是|跟|和|與|及|"
     r"[,，.。!！?？:：、~～\s]")
 
@@ -289,12 +290,14 @@ def window(text: str, now: datetime | None = None) -> tuple[datetime, datetime] 
 
 
 def subject(text: str) -> str:
-    """The question without time words, dates and news fillers: '' for 「今天新聞頭條有什麼」, 股市 for 「今天股市如何」."""
+    """The question without time words, dates and news fillers: '' for 「今天新聞頭條有什麼」, 台股 for 「今天股市如何」,
+    黃國昌 for 「黃國昌發生什麼事」."""
     for rx in (_DATE, _TODAY, _YESTERDAY, _WEEK, _FILLER):
         text = rx.sub(" ", text)
     # Taiwan unless named otherwise (as the search planner assumes): the reranker does not match 股市 with 台股.
-    if not re.search(r"美|日本|日股|日經|韓|港|陸股|中國|A股|歐|英|德|法國|全球|國際", text):
-        text = re.sub(r"股市|股票|股價|大盤|加權指數", "台股", text)
+    # Only when the market is the whole subject: 「台積電股價」 stays a company question.
+    if re.fullmatch(r"\s*(?:股市|股票|股價|大盤|加權指數)\s*", text):
+        text = "台股"
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -312,8 +315,9 @@ async def search(query: str, *, topic: str | None = None, days: int | None = Non
     - a time word (今日/昨日/最近/這週/a date) and no subject left (「今天頭條」): headlines, the events of that span
       reported by the most publishers (mode `headlines`, score 1.0).
     - otherwise the subject (the question without time and news words) by vector candidates → reranker → one item
-      per cluster within the span; when nothing passes `min_score`, items whose title has the subject
-      (mode `keyword`, score `keyword_score`)."""
+      per cluster within the span. With fewer than `skip_web_min` hits scoring ≥ `skip_web_score` (the graph would
+      search the web), items naming the subject are added after the strong ones (mode `keyword`): in the title
+      `keyword_score`, only in the summary `keyword_summary_score` (a person named in passing)."""
     sc = cfg().get("search") or {}
     k = int(k or sc.get("top_k", 5))
     span = None if topic else window(query)
@@ -326,8 +330,12 @@ async def search(query: str, *, topic: str | None = None, days: int | None = Non
     if not subj:
         return await _headlines(span, int(sc.get("headlines_k", 8)))
     hits = await _ranked(subj, span, topic, k, 0.0 if topic else float(sc.get("min_score", 0.3)))
-    if not hits and not topic:
-        hits = await _keyword(subj, span, k, float(sc.get("keyword_score", 0.7)))
+    sure = float(sc.get("skip_web_score", 0.7))
+    if not topic and sum(h["score"] >= sure for h in hits) < int(sc.get("skip_web_min", 2)):
+        seen = {h["cluster_id"] for h in hits}
+        kw = [h for h in await _keyword(subj, span, k, float(sc.get("keyword_score", 0.7)),
+                                        float(sc.get("keyword_summary_score", 0.5))) if h["cluster_id"] not in seen]
+        hits = sorted(hits + kw, key=lambda h: -h["score"])[:k]
     return hits
 
 
@@ -345,7 +353,8 @@ async def _headlines(span: tuple[datetime, datetime], k: int) -> list[dict[str, 
     return [{**r, "score": 1.0, "mode": "headlines"} for r in rows[:k]]
 
 
-async def _keyword(subj: str, span: tuple[datetime, datetime], k: int, score: float) -> list[dict[str, Any]]:
+async def _keyword(subj: str, span: tuple[datetime, datetime], k: int, score: float,
+                   summary_score: float) -> list[dict[str, Any]]:
     words = [w for w in subj.split() if len(w) >= 2][:3]
     if not words:
         return []
@@ -355,9 +364,11 @@ async def _keyword(subj: str, span: tuple[datetime, datetime], k: int, score: fl
         f"""SELECT DISTINCT ON (n.cluster_id) {_COLS} FROM news_items n
             WHERE n.published_at >= %s AND n.published_at < %s AND {like}
             ORDER BY n.cluster_id, n.published_at""", (*span, *args))
-    rows.sort(key=lambda r: (not all(w.lower() in r["title"].lower() for w in words), -r["outlets"],
-                             -r["published_at"].timestamp()))
-    return [{**r, "score": score, "mode": "keyword"} for r in rows[:k]]
+    def in_title(r: dict[str, Any]) -> bool:
+        return all(w.lower() in r["title"].lower() for w in words)
+
+    rows.sort(key=lambda r: (not in_title(r), -r["outlets"], -r["published_at"].timestamp()))
+    return [{**r, "score": score if in_title(r) else summary_score, "mode": "keyword"} for r in rows[:k]]
 
 
 async def _ranked(subj: str, span: tuple[datetime, datetime], topic: str | None, k: int,
