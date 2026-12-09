@@ -37,3 +37,14 @@ api.github.com
 registry.npmjs.org
 pypi.org
 files.pythonhosted.org
+# News list feeds (§10e, policy news.feeds)
+news.ltn.com.tw
+feeds.feedburner.com
+news.pts.org.tw
+news.google.com
+feeds.bbci.co.uk
+rss.dw.com
+www.rfi.fr
+www.ithome.com.tw
+technews.tw
+hnrss.org

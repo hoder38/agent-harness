@@ -173,6 +173,8 @@ async def open_db() -> AsyncConnectionPool:
             await conn.execute(MEDIA_SCHEMA, prepare=False)
             from .history import SCHEMA as HISTORY_SCHEMA
             await conn.execute(HISTORY_SCHEMA, prepare=False)
+            from .news import SCHEMA as NEWS_SCHEMA
+            await conn.execute(NEWS_SCHEMA, prepare=False)
             from . import memory
             await memory.open_store(pool)
         finally:

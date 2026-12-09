@@ -107,6 +107,7 @@ class GroundedState(MessagesState, total=False):
     queries: list[dict]
     searched: list[str]
     web_links: list[dict[str, str]]   # top search hits {title, url}, listed under the answer (cite_only)
+    news_topic: str | None              # news.topics entry the question names: news list only (§10e)
     loops: int
     conflicts: list[dict[str, Any]]
     budget: Budget

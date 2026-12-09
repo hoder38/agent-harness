@@ -625,6 +625,69 @@ async def test_router_needs_web_below_threshold_skips_search_and_failed_pages_ar
     assert web.fetches == urls and [so["url"] for so in out["sources"].values()] == urls[1:]
 
 
+# ---------------------------------------------------------------- news list (§10e)
+def _news_hit(n, score, **kw):
+    from datetime import datetime, timezone
+    return {"url": f"https://news.ltn.com.tw/{n}", "title": f"新聞{n}", "summary": f"摘要{n}", "source": "ltn_sports",
+            "published_at": datetime(2026, 12, 8, 4, 0, tzinfo=timezone.utc), "score": score, "outlets": 1, **kw}
+
+
+@pytest.fixture
+def news_graph(redis, policy):
+    pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "always_search": True},
+           "news": {**policy["news"], "enabled": True, "topics": [{"name": "安芝儇", "aliases": ["安芝環"]}]}}
+
+    def _make(script, hits, web=None):
+        calls = []
+
+        async def news(query, *, topic=None):
+            calls.append((query, topic))
+            return hits
+
+        llm = TaskLLM(script=script, calls=[], seen=[])
+        web = web or Web()
+        g = build_grounded_graph(llm, policy=pol, checkpointer=InMemorySaver(), search=web.search, fetch=web.fetch,
+                                 weather=web.weather, news=news, clock=Clock())
+        return g, llm, web, calls
+    return _make
+
+
+async def test_a_news_topic_is_answered_from_the_news_list_only(news_graph):
+    g, llm, web, calls = news_graph({"plan_search": PLAN, "compose": "她週末在大巨蛋應援。"},
+                                    [_news_hit(1, 0.05, outlets=3)])
+    out, _ = await run(g, inp("安芝環這週有什麼行程", task_type="chitchat"))
+    assert calls == [("安芝環這週有什麼行程", "安芝儇")]
+    assert not web.searches and "plan_search" not in llm.calls
+    sysmsg, *_, q = next(m for t, m in llm.seen if t == "compose")
+    assert "安芝儇" in sysmsg.content and "third person" in sysmsg.content
+    assert "新聞1" in q.content and "3 則同事件報導" in q.content and "2026-12-08 12:00" in q.content
+    assert [so["url"] for so in out["sources"].values()] == ["https://news.ltn.com.tw/1"]
+
+
+async def test_a_topic_with_no_news_still_never_searches_the_web(news_graph):
+    g, llm, web, _ = news_graph({"plan_search": PLAN, "compose": "最近新聞沒有提到。"}, [])
+    out, _ = await run(g, inp("安芝儇今天在哪"))
+    sysmsg = next(m for t, m in llm.seen if t == "compose")[0].content
+    assert not web.searches and not out.get("sources") and "never invent schedules" in sysmsg
+
+
+async def test_recent_news_questions_skip_the_web_only_with_enough_strong_hits(news_graph):
+    plan = {"queries": [{"query": "颱風 新聞", "freshness": "pd"}]}
+    g, _, web, calls = news_graph({"plan_search": plan, "compose": "x"}, [_news_hit(1, 0.9), _news_hit(2, 0.8)])
+    out, _ = await run(g, inp("今天颱風新聞"))
+    assert calls == [("今天颱風新聞", None)] and not web.searches and len(out["sources"]) == 2
+    web = Web(hits={"颱風": ["https://www.cwa.gov.tw/x"]}, pages={"https://www.cwa.gov.tw/x": "颱風警報"})
+    g, _, web, _ = news_graph({"plan_search": plan, "compose": "x"}, [_news_hit(1, 0.9), _news_hit(2, 0.2)], web)
+    out, _ = await run(g, inp("今天颱風新聞"))
+    assert web.searches == ["颱風 新聞"]
+    assert [so["url"] for so in out["sources"].values()] == [
+        "https://news.ltn.com.tw/1", "https://news.ltn.com.tw/2", "https://www.cwa.gov.tw/x"]
+    g, _, web, calls = news_graph({"plan_search": {"queries": [{"query": "openai pricing"}]}, "compose": "x"},
+                                  [_news_hit(1, 0.9)])
+    await run(g, inp("OpenAI API 多少錢"))
+    assert not calls and web.searches == ["openai pricing"]   # not time-sensitive: no news lookup
+
+
 async def test_snippet_models_answer_from_search_snippets_and_local_still_reads_pages(make, policy):
     pol = {**policy, "grounding": {**policy["grounding"], "mode": "cite_only", "always_search": True,
                                    "snippet_models": ["cloud_fast"], "snippet_pages": 2},

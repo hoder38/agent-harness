@@ -81,6 +81,17 @@ def all_features_on(monkeypatch):
     monkeypatch.setattr(config, "policy", pol)
 
 
+@pytest.fixture(autouse=True)
+def no_news(monkeypatch):
+    """The news list (§10e) is Postgres + Ollama: empty unless a test injects `news=` into the graph."""
+    from app import news
+
+    async def empty(*a, **kw):
+        return []
+
+    monkeypatch.setattr(news, "search", empty)
+
+
 @pytest.fixture
 def line_owner_chat(monkeypatch):
     """The owner's 1:1 LINE chat is off in the live policy; the tests of that (dormant) path switch it on."""
@@ -92,11 +103,12 @@ def line_owner_chat(monkeypatch):
 
 @pytest.fixture
 def policy():
-    """Real policy, with RAG/memory off so graph tests never reach Postgres/Ollama (tests inject kb/recall), and
+    """Real policy, with RAG/memory/news off so graph tests never reach Postgres/Ollama (tests inject kb/recall/news), and
     grounding.always_search off so graphs without a stubbed `search` never reach the real web search."""
     from app import config
 
     pol = config.policy()
     return {**pol, "rag": {**(pol.get("rag") or {}), "enabled": False},
             "memory": {**(pol.get("memory") or {}), "enabled": False},
+            "news": {**(pol.get("news") or {}), "enabled": False},
             "grounding": {**(pol.get("grounding") or {}), "always_search": False}}

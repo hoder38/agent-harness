@@ -1,0 +1,45 @@
+"""News list (§10e): feed parsing, URL canonicalisation and topic tagging."""
+from datetime import datetime, timezone
+
+from app import news
+
+NOW = datetime(2026, 12, 9, 3, 0, tzinfo=timezone.utc)
+
+RSS = """<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>
+<item><title>樂天女孩安芝儇 週末應援 - 自由時報</title><source url="https://ltn.com.tw">自由時報</source>
+  <link>https://news.google.com/rss/articles/abc?oc=5</link><pubDate>Wed, 09 Dec 2026 09:30:00 +0800</pubDate></item>
+<item><title>聯合報導</title><link>https://www.udn.com/news/story/1/2/?utm_source=rss&amp;id=7</link>
+  <description>&lt;p&gt;摘要 &amp;amp; 內容&lt;/p&gt;</description><pubDate>Thu, 01 Jan 1970 08:00:00 +0800</pubDate></item>
+<item><title>iThome 新聞</title><link>https://www.ithome.com.tw/news/1</link><pubDate>2026-12-09  10:12:09</pubDate></item>
+<item><title>未來</title><link>https://example.com/f</link><pubDate>Thu, 31 Dec 2026 00:00:00 +0000</pubDate></item>
+<item><title>沒有連結</title></item>
+</channel></rss>"""
+
+RDF = """<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<item><title>德國之聲</title><link>https://www.dw.com/zh/a-1</link><dc:date>2026-12-08T13:21:00Z</dc:date></item>
+</rdf:RDF>"""
+
+
+def test_parse_rss_cleans_titles_urls_and_dates():
+    items = news.parse_feed(RSS, "gnews_tw", NOW)
+    assert [i["title"] for i in items] == ["樂天女孩安芝儇 週末應援", "聯合報導", "iThome 新聞", "未來"]
+    gn, udn, ith, fut = items
+    assert gn["source"] == "自由時報" and gn["feed"] == "gnews_tw"
+    assert gn["published_at"] == datetime(2026, 12, 9, 1, 30, tzinfo=timezone.utc)
+    assert udn["url"] == "https://udn.com/news/story/1/2?id=7" and udn["summary"] == "摘要 & 內容"
+    assert udn["published_at"] is None                      # udn's 1970 placeholder
+    assert ith["published_at"] == datetime(2026, 12, 9, 2, 12, 9, tzinfo=timezone.utc)   # Taipei local time
+    assert fut["published_at"] == NOW                       # future dates are clamped
+
+
+def test_parse_rdf_feed():
+    (item,) = news.parse_feed(RDF, "dw_zh", NOW)
+    assert item["url"] == "https://dw.com/zh/a-1" and item["published_at"].day == 8 and item["source"] == "dw_zh"
+
+
+def test_topics_match_any_alias_case_insensitively():
+    topics = [{"name": "安芝儇", "aliases": ["安芝環", "An Ji-hyun"]}]
+    assert news.topics_of("Rakuten Girls AN JI-HYUN 應援", topics) == ["安芝儇"]
+    assert news.topics_of("安芝環今天主場", topics) == ["安芝儇"]
+    assert news.topics_of("中職總冠軍", topics) == []

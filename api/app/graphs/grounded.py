@@ -55,6 +55,17 @@ async def kb_search(query: str, *, private: bool) -> list[dict]:
         return []
 
 
+async def news_search(query: str, *, topic: str | None = None) -> list[dict]:
+    """The news list (§10e). Never fails the turn: no hits on any error."""
+    from .. import news as newsmod
+
+    try:
+        return await newsmod.search(query, topic=topic)
+    except Exception as e:  # noqa: BLE001
+        log.warning("news search failed: %s", e)
+        return []
+
+
 def cite_label(hit: dict) -> str:
     from ..rag import store
 
@@ -171,6 +182,15 @@ NO_SOURCE_PLACES_RULE = (
     "No web search was done for this request, so you know no real restaurant, shop or stall: when recommending "
     "where to eat, buy or go, do not name any (no shop, stall or brand names, no addresses); suggest kinds of "
     "dishes, food or places instead.")
+
+# News topics (§10e): a real person named in `news.topics` is answered only from the news list, in the third person
+# (the group bot's persona is never that person), and nothing beyond what the news says.
+NEWS_TOPIC_RULE = (
+    "The request is about {topic}, a real public figure. For anything about {topic} (activities, appearances, "
+    "schedule, background) use only the news-list sources below, which cover the last {days} days. Refer to {topic} "
+    "in the third person: you are not {topic} and never speak as her or him. If the sources do not cover what was "
+    "asked, say that recent news does not mention it; never invent schedules, whereabouts or private details "
+    "(family, relationships, home).")
 
 # Research tier (§12d, 2026-12-08): read first, then write only from what was read. The verify-mode draft added
 # details ("usually needs special setup") that no official sentence said, so nearly every claim stayed unverified.
@@ -412,6 +432,7 @@ def build_grounded_graph(
     recall: Callable[..., Awaitable[list[dict]]] | None = None,
     pictures: Callable[[list[str]], Awaitable[list[dict]]] | None = None,
     weather: Callable[..., Awaitable[str]] | None = None,
+    news: Callable[..., Awaitable[list[dict]]] | None = None,
     clock: Callable[[], float] = time.time,
     max_turns: int = 20,
     summary: dict[str, Any] | None = None,
@@ -430,6 +451,15 @@ def build_grounded_graph(
     rag_cfg = policy.get("rag") or {}
     kb = kb or (kb_search if rag_cfg.get("enabled") else _none)
     recall = recall or (recall_memories if (policy.get("memory") or {}).get("enabled") else _none)
+    news_cfg = policy.get("news") or {}
+    news_on = bool(news_cfg.get("enabled"))
+    news = news or news_search
+    news_s = news_cfg.get("search") or {}
+    news_fresh = set(news_s.get("freshness") or ["pd", "pw"])
+    news_skip_score = float(news_s.get("skip_web_score", 0.7))
+    news_skip_min = int(news_s.get("skip_web_min", 2))
+    news_topics = news_cfg.get("topics") or []
+    news_days = int(news_cfg.get("retention_days", 7))
     kb_skip = set(rag_cfg.get("skip_task_types") or ["chitchat"])
     kb_sure = float(rag_cfg.get("skip_clarify_score", 0.5))
     shop_cfg = policy.get("shopping") or {}
@@ -604,7 +634,7 @@ def build_grounded_graph(
             "budget": new_budget(), "turn_started_ms": t, "clock_ms": t, "answer": None, "answer_body": "",
             "compose_round": 0, "check_failures": [], "shopping": False, "intent_answered": False,
             "answer_task_type": None, "memories": [], "kb_hits": None, "kb_query": None, "memories_query": None,
-            "lookup_query": None, "web_links": [],
+            "lookup_query": None, "web_links": [], "news_topic": None,
         }
 
     def lookup_text(s: GroundedState) -> str:
@@ -1413,6 +1443,28 @@ def build_grounded_graph(
                         "text_sha256": "", "excerpt": text[:cite_chars], "for_claims": [], "verified": False}
         return out
 
+    def news_sources(hits: list[dict], first: int) -> dict[str, dict]:
+        out: dict[str, dict] = {}
+        today = datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y-%m-%d")
+        for h in hits:
+            pub = h.get("published_at")
+            when = pub.astimezone(ZoneInfo("Asia/Taipei")).strftime("%Y-%m-%d %H:%M") if hasattr(pub, "astimezone") else str(pub or "")
+            many = f"（{h['outlets']} 則同事件報導）" if int(h.get("outlets") or 1) > 1 else ""
+            sid = f"s{first + len(out)}"
+            out[sid] = {"id": sid, "url": h["url"], "final_url": h["url"], "domain": auth.domain_of(h["url"]),
+                        "title": h.get("title", ""), "tier": auth.T2, "tier_reason": "news list",
+                        "fetched_at": today, "published_at": when[:10],
+                        "excerpt": f"{h.get('source', '')} {when}{many}\n{h.get('title', '')}\n{h.get('summary', '')}"[:cite_chars],
+                        "text_sha256": "", "for_claims": [], "verified": False, "score": h.get("score")}
+        return out
+
+    def topic_of(question: str) -> str | None:
+        low = question.lower()
+        for t in news_topics:
+            if any(str(a).lower() in low for a in [t["name"], *(t.get("aliases") or [])]):
+                return str(t["name"])
+        return None
+
     # Search, read a few pages, answer with [n] citations to pages actually read. No claim extraction or
     # quote checks, so no "Unverified" list; only the citation/URL check below.
     async def cite_research(s: GroundedState) -> dict[str, Any]:
@@ -1433,6 +1485,10 @@ def build_grounded_graph(
                 "text_sha256": "", "excerpt": (h.get("text") or "")[:cite_chars], "for_claims": [],
                 "verified": False, "score": h.get("score")}
         base = {"sources": kb_sources, "memories": mems}
+        # A question naming a news topic (a person) is answered from the news list only, never the web (§10e).
+        if news_on and not s.get("feedback") and (topic := topic_of(s["question"])):
+            found = news_sources(await news(s["question"], topic=topic), len(kb_sources) + 1)
+            return {"budget": budget, "sources": {**kb_sources, **found}, "memories": mems, "news_topic": topic}
         if private or max_search <= 0 or s.get("feedback"):
             return {"budget": budget, **base}
         kb_sure_hit = any(float(so.get("score") or 0) >= kb_sure for so in kb_sources.values())
@@ -1512,6 +1568,13 @@ def build_grounded_graph(
         planned = [(clean_query(str(q["query"]), sites)[:300],
                     q.get("freshness") if q.get("freshness") in ("pd", "pw", "pm", "py") else None) for q in planned]
         planned = [(t, fr) for t, fr in planned if t]
+        # Recent-news questions read the news list first; enough strong hits answer without a web search (§10e).
+        news_found: dict[str, dict] = {}
+        if news_on and any(fr in news_fresh for _, fr in planned):
+            news_hits = await news(s["question"])
+            news_found = news_sources(news_hits, len(kb_sources) + len(wx_sources) + 1)
+            if sum(float(h.get("score") or 0) >= news_skip_score for h in news_hits) >= news_skip_min:
+                return {"budget": budget, "sources": {**kb_sources, **wx_sources, **news_found}, "memories": mems}
         if planned or wx_sources:  # the worker shows the queries to the owner
             get_stream_writer()({"search": [f"Open-Meteo: {n}" for n, _, _ in wx if wx_sources]
                                  + [t for t, _ in planned]})
@@ -1544,7 +1607,7 @@ def build_grounded_graph(
                                "official site" not in reason, len(ranked), h, tier, reason))
         ranked.sort(key=lambda x: x[:5])
         focus = [w for w in re.findall(r"[\w.+-]{3,}", s["question"])][:10] + re.findall(r"[\u3400-\u9fff]{2,6}", s["question"])[:6]
-        sources: dict[str, dict] = {**kb_sources, **wx_sources}
+        sources: dict[str, dict] = {**kb_sources, **wx_sources, **news_found}
         todo = [(h, tier, reason) for *_, h, tier, reason in ranked]
         fetched: list[tuple[dict, str, str, dict]] = []
         # SearXNG snippets are short or empty, so a cloud model reads full pages when it answered any query.
@@ -1664,6 +1727,8 @@ def build_grounded_graph(
         if any(so.get("tier") == KB_TIER for so in (s.get("sources") or {}).values()):
             rules += (" Sources marked kb: are the owner's own notes and documents: prefer them for questions about "
                       "the owner's own projects, setup and decisions.")
+        if s.get("news_topic"):
+            rules += " " + NEWS_TOPIC_RULE.format(topic=s["news_topic"], days=news_days)
         mem = memory_prompt(s.get("memories") or [])
         style = by_task.get(s.get("task_type") or "") or {}
         brief = (CONCISE_RULE.format(sentences=int(style["max_sentences"])) if concise and "max_sentences" in style

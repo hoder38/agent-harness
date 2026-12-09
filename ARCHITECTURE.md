@@ -1030,6 +1030,43 @@ owner approval**.
 **Open:** folder names and per-type templates/fields, note language (fixed or follow the input), exact write
 permissions for the agent, whether `personal` is always PRIVATE, `tags` on todos.
 
+## 10e. News list — implemented 2026-12-09
+
+A rolling week of news from RSS feeds, so web and group answers about recent events use dated items instead of
+whatever a search engine returns. SearXNG was rejected as the source: with only Yahoo web search enabled, a
+`categories=news&time_range=day` query returned seven site home pages without dates (2026-12-09).
+
+- **Feeds** (`news.feeds` in policy.yaml; their domains are in `egress-allowlist.txt`, fetched through the strict
+  squid port): the 自由時報 categories politics, society, world, business, life, local, entertainment, sports
+  and novelty (every 30 min, because one fetch covers about an hour); 中央社 (7 categories), 公視, Google News TW
+  top stories, BBC 中文, DW 中文, RFI 中文, BBC World, iThome, TechNews and Hacker News (every 60 min). Not used:
+  Yahoo 奇摩 (100 items an hour, mostly gossip), `ltn_all` (the union of the categories), 自由時報 opinion
+  (month-old columns) and udn.com (its RSS returns only empty items). Measured 2026-12-09: 自由時報 overlaps the
+  other feeds on about 8% of items at cosine ≥ 0.85, and those overlaps were mostly with Yahoo.
+- **Ingest** (`app/news.py`, `news_cron` on agent-scheduler every 5 minutes; each feed has its own `every_min`):
+  conditional GET with ETag and Last-Modified, parsing of RSS 2.0, RDF and Atom, canonical URLs (tracking
+  parameters dropped). Dates: RFC 822, ISO 8601 or iThome's `YYYY-MM-DD  HH:MM:SS` in Taipei time; dates before 2000
+  fall back to `fetched_at` and future dates are clamped to now. One broken feed only records `error` in Redis
+  `news:feed:<name>`. The first run stored 729 items from 25 feeds in about 20 s.
+- **Table** `news_items`: url (unique), feed, source, title, summary, published_at, cluster_id, topics, embedding
+  (qwen3-embedding, title and summary). A new item joins the cluster of its nearest item from the last
+  `cluster_days` (3) when cosine ≥ `cluster_threshold` (0.82: 0.82–0.90 was the same event told differently, ≥ 0.90
+  the same article). Hourly delete of items older than `retention_days` (7).
+- **Search** (`news.search`): vector candidates from the retention window, then the reranker, then one item per
+  cluster above `min_score`. The source excerpt carries the outlet, the Taipei time and how many items the cluster
+  has.
+- **Grounded graph** (`cite_research`, web chat and groups; groups keep it because `group_policy` leaves `news` on):
+  - When a `plan_search` query has freshness `pd` or `pw`, the graph searches the news list first. With
+    `skip_web_min` (2) hits scoring ≥ `skip_web_score` (0.7), the turn uses those hits and runs no web search;
+    otherwise the news hits go ahead of the web pages.
+  - **Topics** (`news.topics`, e.g. 安芝儇 with the aliases 安芝環, 안지현, An Ji-hyun): items are tagged at ingest
+    by alias match. A question that names a topic is answered only from that topic's items, before the task-type
+    skip and with no web search. `NEWS_TOPIC_RULE` asks for third-person answers, nothing beyond the news, and "recent
+    news does not mention it" when there are no items.
+  - The group persona (小安) is never presented as the topic person. Requests to answer in her first person or base
+    the persona on her were declined: a real, living person must not be impersonated, least of all by a persona
+    that accepts adult requests.
+
 ## 11. GPU governor
 
 Container with NVML access (`capabilities: [utility]`) and read-only Docker events via socket proxy.
