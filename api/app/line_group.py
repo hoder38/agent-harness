@@ -478,27 +478,68 @@ def _plain(e: dict[str, Any]) -> str:
     return render({**e, "edited": False, "edits": None, "unsent_ts": None}).split(": ", 1)[1]
 
 
-async def changes_report(r, cid: str, sid: str, q: str, limit: int = 10) -> str | None:
-    """The answer to 「誰收回了什麼」/「剛剛編輯了哪些訊息」: unsent and edited messages of this session, newest last;
-    None when the question is not about them."""
+def media_key(token: str) -> str:
+    return f"lg:media:{token}"
+
+
+async def _image_link(r, cid: str, sid: str, e: dict[str, Any]) -> dict[str, Any]:
+    """A LINE image message for a recalled picture: LINE fetches it from a random link that expires after
+    `unsent_image_days` (routes/line.py /line/media/)."""
+    import secrets
+
+    token = secrets.token_urlsafe(24)
+    await r.set(media_key(token), json.dumps({"cid": cid, "sid": sid, "mid": e["id"]}),
+                ex=int(_c("unsent_image_days", 7) * 86400))
+    url = f"{str(cfg().get('public_base_url') or 'https://www.anomopi.com').rstrip('/')}/line/media/{token}.jpg"
+    return {"type": "image", "originalContentUrl": url, "previewImageUrl": url + "?p=1"}
+
+
+async def recalled_image(r, token: str) -> Path | None:
+    """The file behind a /line/media/ link: only a picture that is still in the session and still recalled."""
+    raw = await r.get(media_key(token))
+    if not raw:
+        return None
+    ref = json.loads(raw)
+    e = await get_entry(r, ref["cid"], ref["sid"], ref["mid"])
+    if not e or e.get("type") != "image" or not e.get("unsent_ts") or not e.get("file"):
+        return None
+    path = Path(e["file"])
+    return path if path.is_file() else None
+
+
+async def changes_report(r, cid: str, sid: str, q: str, limit: int = 10) -> tuple[str, list[dict]] | None:
+    """The answer to 「誰收回了什麼」/「剛剛編輯了哪些訊息」: unsent and edited messages of this session, newest last,
+    and LINE image messages for the newest `unsent_images` recalled pictures still on disk (owner 2026-12-09:
+    anyone may ask, sent only in the reply, never pushed); None when the question is not about them."""
     unsent, edited = bool(_UNSENT_WORDS.search(q)), bool(_EDIT_WORDS.search(q))
     if not (unsent or edited) or not _REPORT_ASK.search(q):
         return None
     es = [e for e in await entries(r, cid, sid) if e["type"] != "bot"]
-    lines = []
+    lines: list[tuple[float, str, dict | None]] = []
     for e in es:
         who = e.get("name") or "成員"
         if unsent and e.get("unsent_ts"):
-            lines.append((e["unsent_ts"], f"[{_hhmm(e['unsent_ts'])}] {who} 收回了 {_hhmm(e['ts'])} 的訊息:{_plain(e)}"))
+            pic = e if e["type"] == "image" and e.get("file") and Path(e["file"]).is_file() else None
+            lines.append((e["unsent_ts"], f"[{_hhmm(e['unsent_ts'])}] {who} 收回了 {_hhmm(e['ts'])} 的訊息:{_plain(e)}",
+                          pic))
         if edited and e.get("edits"):
             new = " → ".join(f"「{x['text']}」" for x in e["edits"])
             lines.append((e["edits"][-1]["ts"], f"[{_hhmm(e['edits'][-1]['ts'])}] {who} 把 {_hhmm(e['ts'])} 的"
-                                                f"「{e.get('text') or ''}」改成 {new}"))
+                                                f"「{e.get('text') or ''}」改成 {new}", None))
     what = "收回或編輯的訊息" if unsent and edited else "收回的訊息" if unsent else "編輯過的訊息"
     if not lines:
-        return f"目前的對話紀錄裡沒有{what}。"
-    lines.sort()
-    return f"{what}:\n" + "\n".join(t for _, t in lines[-limit:])
+        return f"目前的對話紀錄裡沒有{what}。", []
+    lines.sort(key=lambda x: x[0])
+    shown = lines[-limit:]
+    pics = {id(x) for x in [x for x in shown if x[2]][-int(_c("unsent_images", 4)):]}
+    out, images = [], []
+    for x in shown:
+        if id(x) in pics:
+            images.append(await _image_link(r, cid, sid, x[2]))
+            out.append(f"{x[1]} (附圖 {len(images)})")
+        else:
+            out.append(x[1])
+    return f"{what}:\n" + "\n".join(out), images
 
 
 async def _download(cid: str, sid: str, mid: str) -> Path:
@@ -917,15 +958,18 @@ async def answer(cid: str, sid: str, cue: dict[str, Any], reply_token: str | Non
         return
     r = state.get_redis()
     from . import group_remind
+    images: list[dict] = []
     try:
-        text = await changes_report(r, cid, sid, cue.get("q") or "") or await group_remind.handle(r, cid, stype, cue)
+        report = await changes_report(r, cid, sid, cue.get("q") or "")
+        text = report[0] if report else await group_remind.handle(r, cid, stype, cue)
+        images = report[1] if report else []
     except Exception as err:
         log.warning("LINE group reminder failed: %s", type(err).__name__)
         text = None
     text = text or await compose(cid, sid, cue)
     msgs = line.mention_messages(text, cue.get("uid"), quote_token)
-    try:
-        sent = await line.reply_messages(reply_token, msgs)
+    try:   # recalled pictures ride on the same reply (5 messages at most), never a push
+        sent = await line.reply_messages(reply_token, msgs + images[:max(0, 5 - len(msgs))])
     except Exception as err:   # expired token etc.: give up, never push
         log.warning("LINE group reply failed: %s", type(err).__name__)
         return

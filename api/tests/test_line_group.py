@@ -245,11 +245,24 @@ async def test_sticker_keywords_edit_and_unsend(redis, bot):
     assert lg.render(es[0]).endswith("(已收回)")
     assert bot.replies == []
 
+    await bot.send({**unsend, "webhookEventId": "U4", "unsend": {"messageId": "3"}})
     await bot.send(ev(4, "!剛剛誰收回了什麼", uid="Ubob", ts=T0 + 20))
     await bot.send(ev(5, "!有人編輯過訊息嗎", uid="Ubob", ts=T0 + 21))
     await bot.send(ev(6, "!顯示收回跟編輯的訊息", uid="Ubob", ts=T0 + 22))
     unsent, edited, both = (msgs[0]["text"] for _, msgs in bot.replies)
     assert "Alice 收回了" in unsent and "[貼圖] Happy, OK, Yes" in unsent and "改過了" not in unsent
+    # The recalled picture rides on the reply (never a push) through a random link that serves only it.
+    pics = bot.replies[0][1][1:]
+    assert "(附圖 1)" in unsent and len(pics) == 1 and pics[0]["type"] == "image"
+    assert len(bot.replies[1][1]) == 1   # edits only: no pictures
+    token = pics[0]["originalContentUrl"].rsplit("/", 1)[1].removesuffix(".jpg")
+    assert pics[0]["originalContentUrl"].startswith("https://") and pics[0]["previewImageUrl"].endswith("?p=1")
+    path = await lg.recalled_image(redis, token)
+    assert path is not None and path.read_bytes() == b"bytes-3"
+    assert await lg.recalled_image(redis, "x" * 32) is None
+    e = await lg.get_entry(redis, GID, sid, "3")
+    await lg.put_entry(redis, GID, sid, {**e, "unsent_ts": None}, new=False)
+    assert await lg.recalled_image(redis, token) is None   # only while it is a recalled picture
     assert "Alice 把" in edited and "「原本」改成 「改過了」" in edited and "收回" not in edited.split(":", 1)[1]
     assert "Happy" in both and "改過了" in both
     assert "compose" not in bot.llm.calls()

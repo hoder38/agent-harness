@@ -173,6 +173,12 @@ owner's messages inside a group are group messages. The owner's 1:1 LINE chat is
   編輯/改過/修改過/改了, plus 訊息/什麼/誰/哪些/內容/紀錄/顯示/列出/看) is answered by `changes_report` without a
   model: the session's unsent messages (who, when, original content, pictures/voice as their text) and/or edits
   (original → each new text), newest last, at most 10. Only what happened in the current session is known.
+  Recalled pictures still on disk go back as pictures (owner 2026-12-09: anyone may ask, in the reply only, never
+  a push): the newest `unsent_images` (4) are LINE image messages in the same reply (5 messages at most), their
+  lines marked 「(附圖 n)」. LINE fetches them from `public_base_url` + `/line/media/<token>.jpg` (nodeReact nginx
+  `location ^~ /line/media/` → agent-api; `?p=1` is the 240 px preview): the token is random, kept in Redis
+  `lg:media:<token>` for `unsent_image_days` (7), and serves only while the entry is still a recalled picture with
+  its file (a reset or trim of the session ends it). JPEG via `media.jpeg_bytes` (EXIF/GPS stripped).
 - **Preprocessing.** Pictures and voice are downloaded to `/files/line-group/<chat>/<sid>/<msg id>` and read by
   the media-worker function `extract_file(path, kind)` (no attachments row, nothing cached; the path must stay under
   `line-group/`): the same OCR/caption and Whisper as §5.

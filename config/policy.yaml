@@ -344,6 +344,10 @@ group_bot:
   min_reset_interval_s: 43200  # ... once the last reset is at least this old (talk that never pauses never resets)
   max_history_tokens: 12000    # oldest entries (and their pictures) dropped past this (≈ chars / 1.3)
   max_images: 50               # pictures kept on disk per session (older ones keep only their text)
+  unsent_images: 4             # recalled pictures sent back with 「誰收回了什麼」 (newest; reply only, never push;
+                               # owner 2026-12-09: anyone may ask), via /line/media/<random token>.jpg
+  unsent_image_days: 7         # how long those links work
+  public_base_url: https://www.anomopi.com   # where LINE fetches them (nodeReact nginx → agent-api)
   image_chars: 800             # OCR + caption kept per picture
   voice_chars: 2000            # transcript kept per voice message
   voice_wake: true             # a voice message whose transcript starts with 小安 (homophones allowed) is a cue

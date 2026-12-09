@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request
+from fastapi.responses import Response
 
 from .. import config, line_group, media, pipeline, state
 from ..channels import line
@@ -109,6 +110,21 @@ async def _handle_media(msg: dict[str, Any], job: Job, delivery: dict[str, Any],
     if run_id and media.is_heavy(att["kind"]) and reply_token:
         # Video and large files take a while: ack now with the free reply token, push the answer later.
         await line.reply(reply_token, "⏳ 處理中,完成後會通知你。")
+
+
+@router.get("/line/media/{token}.jpg")
+async def recalled_image(token: str, p: int = 0) -> Response:
+    """A recalled group picture for LINE to show in the bot's reply (§4b): JPEG, EXIF stripped; `p=1` the preview."""
+    import asyncio
+    import re
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", token):
+        raise HTTPException(404)
+    path = await line_group.recalled_image(state.get_redis(), token)
+    if path is None:
+        raise HTTPException(404)
+    data = await asyncio.to_thread(media.jpeg_bytes, path, 240 if p else 2048)
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.post("/line/webhook")
